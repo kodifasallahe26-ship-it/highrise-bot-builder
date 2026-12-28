@@ -18,6 +18,8 @@
     custom: ['أوامر إضافية', 'اربط أي كلمة بأي رد أو رقصة أو تفاعل أو انتقال'],
     broadcast: ['إرسال رسالة للروم', 'تحدّث عبر البوت إلى جميع اللاعبين أو همس لاعب محدد'],
     autodeploy: ['التشغيل شبه الدائم', 'نشر تلقائي بضغطة واحدة + مراقبة وإعادة تشغيل + دليل سحابي'],
+    catalog: ['كل الأوامر', 'محرر شامل لجميع أوامر البوت مع بحث وتعديل فوري — للمالك فقط'],
+    doctor: ['الطبيب الذكي', 'اكتب المشكلة بأي صيغة فيشخّصها البوت ويصلحها فوراً — للمالك فقط'],
     simulator: ['محاكي الاختبار', 'جرّب أوامرك وشاهد الحزم قبل تشغيل البوت'],
     export: ['تصدير وتشغيل البوت', 'حمّل bot.js وشغّله على رومك']
   };
@@ -957,6 +959,7 @@
 
   /* ============ التنقل ============ */
   function switchTab(tab) {
+    if (!window.__isOwner && (tab === 'catalog' || tab === 'doctor')) return;
     $$('.nav-item').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === tab); });
     $$('.tab-panel').forEach(function (p) { p.classList.toggle('active', p.id === 'tab-' + tab); });
     $('#pageTitle').textContent = (TAB_INFO[tab] || ['', ''])[0];
@@ -1148,10 +1151,12 @@
     api('/api/me').then(function (me) {
       if (me && me.username) $('#userPill').textContent = '👤 ' + me.username + (me.isOwner ? ' 👑' : '');
       window.__isOwner = !!(me && me.isOwner);
+      $$('.owner-only').forEach(function (el) { el.hidden = !window.__isOwner; });
       if (!window.__isOwner) {
         const rc = $('#accountRequestsCard'); if (rc) rc.style.display = 'none';
       } else {
         refreshRequests();
+        loadCatalog();
       }
     }).catch(function () {});
 
@@ -1204,6 +1209,7 @@
     initEmoteCatalog();
     renderAll();
     initLive();
+    initOwnerPanels();
 
     $$('.nav-item').forEach(function (b) { b.addEventListener('click', function () { switchTab(b.dataset.tab); }); });
     $('#btnQuickSim').addEventListener('click', function () { switchTab('simulator'); });
@@ -1394,6 +1400,124 @@ $('#btnPermEveryone').addEventListener('click', function () {
       config = clone(window.DEFAULT_CONFIG);
       renderAll(); save();
       toast('تمت الاستعادة ✅');
+    });
+  }
+
+  /* ============ لوحات المالك فقط: محرر كل الأوامر + الطبيب الذكي ============ */
+  let catalogItems = [];
+  let catalogEditing = null;
+
+  async function loadCatalog() {
+    if (!window.__isOwner || !IS_SERVER) return;
+    try {
+      const r = await api('/api/commands/catalog');
+      catalogItems = r.commands || [];
+      renderCatalog();
+    } catch (e) {
+      const body = $('#catalogBody');
+      if (body) body.innerHTML = '<tr><td colspan="6" class="empty">تعذّر التحميل: ' + esc(e.message) + '</td></tr>';
+    }
+  }
+
+  function renderCatalog() {
+    const body = $('#catalogBody'); if (!body) return;
+    const q = String($('#catalogSearch')?.value || '').trim().toLowerCase();
+    const qRev = Array.from(q).reverse().join('');
+    const cat = $('#catalogFilter')?.value || '';
+    const items = catalogItems.filter(function (c) {
+      if (cat && c.category !== cat) return false;
+      if (!q) return true;
+      const hay = [c.name, c.words, c.description, c.emoteId, c.category, c.id].join(' ').toLowerCase();
+      return hay.indexOf(q) !== -1 || hay.indexOf(qRev) !== -1;
+    });
+    $('#catalogCount').textContent = items.length + ' / ' + catalogItems.length;
+    if (!items.length) {
+      body.innerHTML = '<tr><td colspan="6" class="empty">لا توجد أوامر مطابقة للبحث</td></tr>';
+      return;
+    }
+    body.innerHTML = items.map(function (c, i) {
+      const idx = catalogItems.indexOf(c);
+      return '<tr>' +
+        '<td>' + esc(c.category || '') + '</td>' +
+        '<td><b>' + esc(c.name || '') + '</b>' + (c.access === 'vip' ? ' <span class="badge">VIP</span>' : '') + '</td>' +
+        '<td dir="auto">' + esc(String(c.words || '').slice(0, 110)) + '</td>' +
+        '<td class="muted">' + esc(String(c.description || '').slice(0, 90)) + '</td>' +
+        '<td>' + (c.enabled !== false ? '<span class="badge badge-green">مفعّل</span>' : '<span class="badge">معطّل</span>') + '</td>' +
+        '<td><button class="btn btn-soft" data-cat-edit="' + idx + '">✏️ تعديل</button> ' +
+        '<button class="btn btn-soft" data-cat-toggle="' + idx + '">' + (c.enabled !== false ? '⏸️ تعطيل' : '▶️ تفعيل') + '</button></td>' +
+        '</tr>';
+    }).join('');
+
+    $$('[data-cat-edit]', body).forEach(function (b) {
+      b.addEventListener('click', function () { openCatalogEditor(catalogItems[Number(b.dataset.catEdit)]); });
+    });
+    $$('[data-cat-toggle]', body).forEach(function (b) {
+      b.addEventListener('click', async function () {
+        const item = catalogItems[Number(b.dataset.catToggle)];
+        if (!item) return;
+        await saveCatalogItem(item, { enabled: item.enabled === false });
+      });
+    });
+  }
+
+  function openCatalogEditor(item) {
+    if (!item) return;
+    catalogEditing = item;
+    $('#catalogEditorCard').hidden = false;
+    $('#catKindBadge').textContent = item.category || 'أمر';
+    $('#catName').value = item.name || '';
+    $('#catWords').value = item.words || '';
+    $('#catEnabled').checked = item.enabled !== false;
+    $('#catAccess').value = item.access === 'vip' ? 'vip' : 'public';
+    $('#catalogEditorCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  async function saveCatalogItem(item, patch) {
+    try {
+      const body = Object.assign({ kind: item.kind, id: item.id, settingsKey: item.settingsKey }, patch);
+      const r = await api('/api/commands/update', body);
+      if (!r.ok) throw new Error(r.error || 'تعذّر الحفظ');
+      toast('✅ تم الحفظ وتطبيق الأمر فوراً على البوت');
+      await loadCatalog();
+    } catch (e) { toast('❌ ' + e.message, true); }
+  }
+
+  function initOwnerPanels() {
+    if (!$('#catalogSearch')) return;
+    $('#catalogSearch').addEventListener('input', renderCatalog);
+    $('#catalogFilter').addEventListener('change', renderCatalog);
+    $('#btnCatSave').addEventListener('click', function () {
+      if (!catalogEditing) return;
+      saveCatalogItem(catalogEditing, {
+        name: $('#catName').value.trim(),
+        words: $('#catWords').value.trim(),
+        enabled: $('#catEnabled').checked,
+        access: $('#catAccess').value
+      }).then(function () { $('#catalogEditorCard').hidden = true; });
+    });
+    $('#btnCatCancel').addEventListener('click', function () { $('#catalogEditorCard').hidden = true; });
+
+    async function doctorRun(problem) {
+      const out = $('#doctorReport');
+      out.textContent = '⏳ جاري الفحص والإصلاح...';
+      try {
+        const r = await api('/api/doctor', { problem: problem || '' });
+        const lines = ['🩺 تقرير الطبيب الذكي', '──────────────────────────────'];
+        if (r.report && r.report.length) r.report.forEach(function (l) { lines.push(l); });
+        else lines.push('✅ لم يتم العثور على مشكلة تحتاج إصلاحاً — الإعدادات سليمة.');
+        lines.push('──────────────────────────────');
+        lines.push('البوت: ' + (r.connected ? 'متصل ✅' : 'غير متصل ⚠️'));
+        out.textContent = lines.join('\n');
+        toast((r.fixes && r.fixes.length) ? ('✅ تم تطبيق ' + r.fixes.length + ' إصلاح') : '✅ الفحص مكتمل — كل شيء سليم');
+        if (window.__isOwner) { refreshRequests(); if ($('#tab-catalog').classList.contains('active')) loadCatalog(); }
+      } catch (e) { out.textContent = '❌ ' + e.message; toast(e.message, true); }
+    }
+
+    $('#btnDoctorRun').addEventListener('click', function () { doctorRun($('#doctorProblem').value); });
+    $('#btnDoctorFull').addEventListener('click', function () { $('#doctorProblem').value = 'فحص شامل وإصلاح كل المشاكل'; doctorRun('فحص شامل'); });
+    $('#btnDoctorRestart').addEventListener('click', function () { doctorRun('إعادة تشغيل البوت وفحص الاتصال'); });
+    $$('[data-doc]').forEach(function (b) {
+      b.addEventListener('click', function () { $('#doctorProblem').value = b.dataset.doc; doctorRun(b.dataset.doc); });
     });
   }
 

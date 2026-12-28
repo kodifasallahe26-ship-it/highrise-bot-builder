@@ -22,11 +22,11 @@ window.DEFAULT_CONFIG = {
     "autoRestart": true,
     "welcomeOnJoin": true,
     "ignoreWhispers": false,
-    "helpWords": "مساعدة، help، أوامر",
+    "helpWords": "مساعدة، help، أوامر، اوامر، قائمة الاوامر، ساعدني، رماوا",
     "danceAliases": "رقصة، رقص، dance",
     "teleportAliases": "انتقال، انتقل، اذهب، tp، go، روح",
     "logPayloads": false,
-    "stopWords": "توقف، stop، 0، وقف، ايقاف، إيقاف",
+    "stopWords": "توقف، stop، 0، وقف، ايقاف، إيقاف، كفو، خلاص، اوقف، اوقف الرقصة، فقوت، halt، cancel",
     "welcomeWhisper": false
   },
   "movement": {

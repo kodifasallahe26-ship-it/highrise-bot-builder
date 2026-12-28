@@ -39,6 +39,8 @@
       <button class="nav-item" data-tab="broadcast"><span>📢</span> إرسال رسالة للروم</button>
       <button class="nav-item" data-tab="autodeploy"><span>🌐</span> التشغيل شبه الدائم</button>
       <button class="nav-item" data-tab="simulator"><span>🧪</span> محاكي الاختبار</button>
+      <button class="nav-item owner-only" data-tab="catalog" hidden><span>📚</span> كل الأوامر</button>
+      <button class="nav-item owner-only" data-tab="doctor" hidden><span>🩺</span> الطبيب الذكي</button>
       <button class="nav-item" data-tab="export"><span>📦</span> تصدير وتشغيل البوت</button>
     </nav>
 
@@ -527,6 +529,57 @@
           <div class="form-actions" style="justify-content:flex-start;margin-bottom:10px"><a class="btn btn-soft" href="host-bundle.zip" download>📦 تحميل حزمة الاستضافة (ZIP)</a></div>
           <ol class="steps compact" id="manualSteps"></ol>
         </div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: كل الأوامر (للمالك فقط) ---------- -->
+    <section class="tab-panel owner-only" id="tab-catalog" hidden>
+      <div class="card">
+        <div class="card-head"><h2>📚 محرر كل الأوامر دون نقصان</h2><span class="badge badge-green" id="catalogCount">0</span></div>
+        <p class="section-desc">كل أوامر البوت (أساسية، حركة، رقصات، انتقالات، أوامر إضافية) في مكان واحد. عدّل الصيغة أو الاسم أو التفعيل وسيُطبّق فوراً على البوت الحي دون إعادة اتصال. البحث يشتغل بالعربية أو الإنجليزية أو اسم الإيموت.</p>
+        <div class="form-grid">
+          <label class="field"><span>🔍 بحث عن أمر</span><input type="text" id="catalogSearch" placeholder="ابحث: توقف، اوامر، ماكارينا، روح، emote-..." /></label>
+          <label class="field"><span>التصنيف</span><select id="catalogFilter"><option value="">الكل</option><option value="أساسية">أساسية</option><option value="حركة">حركة</option><option value="رقصة">رقصات</option><option value="انتقال">انتقالات</option><option value="أمر إضافي">أوامر إضافية</option><option value="ترحيب">ترحيب</option></select></label>
+        </div>
+        <div class="table-wrap" style="max-height:520px;overflow:auto;margin-top:14px">
+          <table class="data-table">
+            <thead><tr><th>التصنيف</th><th>الاسم</th><th>الصيغة / الكلمات</th><th>الوصف</th><th>الحالة</th><th>تعديل</th></tr></thead>
+            <tbody id="catalogBody"><tr><td colspan="6" class="empty">جاري تحميل الأوامر...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="catalogEditorCard" hidden style="margin-top:16px">
+        <div class="card-head"><h2>✏️ تعديل الأمر</h2><span class="badge" id="catKindBadge"></span></div>
+        <div class="form-grid">
+          <label class="field"><span>اسم الأمر</span><input type="text" id="catName" /></label>
+          <label class="field"><span>الكلمات / الصيغ (افصل بـ ، )</span><input type="text" id="catWords" /></label>
+        </div>
+        <div class="form-grid" style="margin-top:10px">
+          <label class="switch"><input type="checkbox" id="catEnabled" checked /><span>مفعّل</span></label>
+          <label class="field"><span>الوصول</span><select id="catAccess"><option value="public">عام</option><option value="vip">VIP</option></select></label>
+        </div>
+        <p class="hint-box">البوت يفهم الصيغة بأي ترتيب ومع قلب الحروف العربية وأخطاء الإملاء، لكن يمكنك إضافة أي كلمة أو رقم تريده هنا.</p>
+        <div class="form-actions"><button class="btn btn-primary" id="btnCatSave">💾 حفظ وتطبيق فوراً</button><button class="btn btn-soft" id="btnCatCancel">إلغاء</button></div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: الطبيب الذكي (للمالك فقط) ---------- -->
+    <section class="tab-panel owner-only" id="tab-doctor" hidden>
+      <div class="card">
+        <div class="card-head"><h2>🩺 الطبيب الذكي — اكتب المشكلة وأنا أصلحها</h2><span class="badge badge-green">للمالك فقط</span></div>
+        <p class="section-desc">اكتب أي مشكلة بأي صيغة (عربية، إنجليزية، أو حتى مقلوبة) وسأفحص البوت والإعدادات والسجلات وأطبّق الإصلاح المناسب فوراً دون إعادة اتصال.</p>
+        <label class="field"><span>ما المشكلة؟</span><textarea id="doctorProblem" rows="3" placeholder="مثال: البوت ما يتفاعل معي، توقف ما يشتغل، الرقصات ما تشتغل، روح ما ينقلني، ما رحب باللاعبين..."></textarea></label>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="btnDoctorRun">🔍 شخّص وأصلح الآن</button>
+          <button class="btn btn-soft" id="btnDoctorFull">فحص شامل لكل شيء</button>
+          <button class="btn btn-soft" id="btnDoctorRestart">⚡ إعادة تشغيل البوت</button>
+        </div>
+        <div class="hint-box">أزرار سريعة: <button class="btn btn-soft" data-doc="لا يتفاعل معي بالعربية وتوقف واوامر ما تشتغل">إصلاح التفاعل العربي</button> <button class="btn btn-soft" data-doc="الرقصات لا تشتغل والانتقال لا ينقلني">إصلاح الرقصات والانتقال</button> <button class="btn btn-soft" data-doc="لا يرحب باللاعبين عند الدخول">إصلاح الترحيب</button></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><h2>📋 تقرير التشخيص والإصلاح</h2></div>
+        <pre class="code-box" id="doctorReport" style="white-space:pre-wrap;line-height:1.9">اكتب مشكلتك بالأعلى ثم اضغط «شخّص وأصلح الآن».</pre>
       </div>
     </section>
 

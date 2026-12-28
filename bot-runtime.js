@@ -12,7 +12,7 @@
 
     const WS_EVENTS = ['SessionMetadata', 'ChatEvent', 'UserMovedEvent', 'UserJoinedEvent', 'UserLeftEvent', 'EmoteEvent', 'ReactionEvent'];
     const WS_URL = 'wss://highrise.game/web/botapi?events=' + WS_EVENTS.join(',');
-    const cfg = config || {};
+    let cfg = config || {};
     const botCfg = cfg.bot || {};
     const settings = cfg.settings || {};
     const moveCfg = cfg.movement || {};
@@ -95,13 +95,119 @@
       return r() + r() + '-' + r() + '-4' + r().slice(1) + '-a' + r().slice(1) + '-' + r() + r() + r();
     }
 
+    const CP1252_MAP = (function () {
+      const m = Object.create(null);
+      try {
+        const dec = new TextDecoder('windows-1252');
+        for (let b = 0x80; b <= 0x9F; b++) {
+          const ch = dec.decode(Buffer.from([b]));
+          if (ch && ch.codePointAt(0) > 0xFF) m[ch.codePointAt(0)] = b;
+        }
+      } catch (e) {}
+      return m;
+    })();
+    function repairMojibake(str) {
+      // Highrise أحياناً يرسل النص العربي UTF-8 مقروءاً كـ Windows-1252 (ØªÙˆÙ‚Ù)
+      const s = String(str == null ? '' : str);
+      if (!/[ØÙøùØ§Ø¥Ø£]/u.test(s)) return s;
+      const bytes = [];
+      for (let i = 0; i < s.length; i++) {
+        const code = s.charCodeAt(i);
+        if (code <= 0xFF) bytes.push(code);
+        else if (CP1252_MAP[code] != null) bytes.push(CP1252_MAP[code]);
+        else return s;
+      }
+      try {
+        const fixed = Buffer.from(bytes).toString('utf8');
+        if (/[\u0600-\u06FF]/.test(fixed) && !/[\uFFFD]/.test(fixed)) return fixed;
+      } catch (e) {}
+      return s;
+    }
+
     function normalize(text) {
-      return String(text == null ? '' : text)
-        .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      const raw = repairMojibake(text == null ? '' : String(text));
+      return raw
+        .replace(/[\u064B-\u065F\u0670\u0640\u200F\u200E]/g, '')
         .replace(/[أإآٱ]/g, 'ا')
         .replace(/ى/g, 'ي')
         .replace(/ة/g, 'ه')
+        .replace(/[؟?!.,،؛:«»"'`]/g, ' ')
         .trim().replace(/\s+/g, ' ').toLowerCase();
+    }
+
+    function reverseChars(str) { return Array.from(String(str || '')).reverse().join(''); }
+
+    function arabicVariants(text) {
+      const base = repairMojibake(String(text == null ? '' : text)).trim();
+      const out = [base];
+      const add = function (v) { const t = String(v || '').trim(); if (t && out.indexOf(t) === -1) out.push(t); };
+      add(reverseChars(base));
+      add(base.split(/\s+/).reverse().join(' '));
+      add(reverseChars(base.split(/\s+/).reverse().join(' ')));
+      add(base.replace(/[\u0600-\u06FF]+/g, function (m) { return reverseChars(m); }));
+      add(base.split(/\s+/).map(function (w) { return /[\u0600-\u06FF]/.test(w) ? reverseChars(w) : w; }).reverse().join(' '));
+      add(base.split(/\s+/).map(function (w) { return /[\u0600-\u06FF]/.test(w) ? reverseChars(w) : w; }).join(' '));
+      return out;
+    }
+
+    function allNorm(text) {
+      const out = [];
+      arabicVariants(text).forEach(function (v) {
+        const n = normalize(v);
+        if (n && out.indexOf(n) === -1) out.push(n);
+      });
+      return out;
+    }
+
+    const FILLER = [
+      'من فضلك', 'لو سمحت', 'بليز', 'please', 'يا بوت', ' ya bot', 'الرجاء', 'اريد', 'أريد', 'ابي', 'بدي',
+      'سوي', 'اعمل', 'نفذ', 'دير', 'خليني', 'خليني اروح', 'نقلني', 'وصلني', 'روحني', 'روحني الي',
+      'رقصة', 'رقص', 'دance', 'dance', 'انتقال', 'انتقل', 'اذهب', 'اذهبي', 'روح', 'روحي', 'tp', 'go', 'to',
+      'الي', 'الی', 'عند', 'في', 'بـ', 'على', 'مكان', 'المكان', 'وجهة', 'الوجهة', 'الان', 'الحين', 'الآن',
+      'الروم', 'هنا', 'هناك', 'ممكن', 'ممكن تسوي', 'تقدر', 'تقدر تسوي', 'شو', 'وش', 'اي', 'أي'
+    ];
+
+    function stripFiller(norm) {
+      let out = ' ' + norm + ' ';
+      FILLER.forEach(function (w) {
+        const nw = normalize(w);
+        if (nw.length >= 2) out = out.split(nw).join(' ');
+      });
+      return out.trim().replace(/\s+/g, ' ');
+    }
+
+    function levenshtein(a, b) {
+      if (a === b) return 0;
+      const m = a.length, n = b.length;
+      if (Math.abs(m - n) > 3) return 99;
+      const dp = new Array(n + 1);
+      for (let j = 0; j <= n; j++) dp[j] = j;
+      for (let i = 1; i <= m; i++) {
+        let prev = dp[0]; dp[0] = i;
+        for (let j = 1; j <= n; j++) {
+          const tmp = dp[j];
+          dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+          prev = tmp;
+        }
+      }
+      return dp[n];
+    }
+
+    function wordMatches(text, word) {
+      const t = normalize(text), w = normalize(word);
+      if (!t || !w) return false;
+      if (t === w) return true;
+      const tokens = t.split(' ');
+      if (tokens.indexOf(w) !== -1) return true;
+      const ft = stripFiller(t), fw = stripFiller(w);
+      if (ft === fw && ft) return true;
+      const tClean = t.replace(/\s+/g, ''), wClean = w.replace(/\s+/g, '');
+      if (tClean === wClean || (ft && fw && ft.replace(/\s+/g, '') === fw.replace(/\s+/g, ''))) return true;
+      // تجاوز الأخطاء الإملائية البسيطة أو الزيادة في الكلمات
+      if (w.length >= 4 && (t.indexOf(w) !== -1 || (fw.length >= 4 && ft.indexOf(fw) !== -1))) return true;
+      if (w.length >= 4 && tokens.some(function (tk) { return tk.length >= 4 && levenshtein(tk, w) <= (w.length >= 7 ? 2 : 1); })) return true;
+      if (fw.length >= 4 && levenshtein(ft, fw) <= (fw.length >= 8 ? 2 : 1)) return true;
+      return false;
     }
 
     function wordList(value) {
@@ -211,6 +317,9 @@
       playEmote(emoteId, userId);
       const timer = setInterval(function () {
         if (!ws || ws.readyState !== 1) { stopDanceLoop(userId); return; }
+        // لا نعيد إرسال رقصة عطّلها Highrise أو عطّلها المالك
+        const def = dances.find(function (d) { return d.emoteId === emoteId; });
+        if (def && def.enabled === false) { stopDanceLoop(userId); return; }
         playEmote(emoteId, userId);
       }, 8000);
       danceLoops.set(userId, { timer: timer, emoteId: String(emoteId) });
@@ -326,60 +435,119 @@
     let commands = buildCommands();
     function refreshCommands(){ commands = buildCommands(); }
 
+    function updateConfig(newCfg) {
+      if (!newCfg || typeof newCfg !== 'object') return;
+      cfg = Object.assign(cfg, newCfg);
+      if (newCfg.bot) Object.assign(botCfg, newCfg.bot);
+      if (newCfg.settings) Object.assign(settings, newCfg.settings);
+      if (newCfg.movement) Object.assign(moveCfg, newCfg.movement);
+      if (Array.isArray(newCfg.dances)) { dances.length = 0; newCfg.dances.forEach(function (d) { dances.push(d); }); }
+      if (Array.isArray(newCfg.destinations)) { destinations.length = 0; newCfg.destinations.forEach(function (d) { destinations.push(d); }); }
+      if (Array.isArray(newCfg.customCommands)) { customCommands.length = 0; newCfg.customCommands.forEach(function (c) { customCommands.push(c); }); }
+      refreshCommands();
+      log('🔄 تم تطبيق الإعدادات والأوامر مباشرة دون إعادة اتصال');
+    }
+
+    const STOP_HINTS = ['توقف', 'اوقف', 'وقف', 'كفو', 'كفى', 'خلاص', 'استراح', 'استراحة', 'بلا رقص', 'لا رقص', 'انهاء الرقص', 'الغاء الرقص', 'stop', 'halt', 'cancel', 'freeze', 'idle'];
+    const HELP_HINTS = ['اوامر', 'الاوامر', 'مساعدة', 'ساعد', 'ساعدني', 'قائمة الاوامر', 'الاوامر المتاحة', 'ماذا تقدر', 'شو تقدر', 'وش تقدر', 'ايشي تقدر', 'وش عندك', 'دليل', 'help', 'commands', 'list', 'menu'];
+
+    function stopWordsCache() {
+      return wordList(settings.stopWords || ['توقف', 'stop', '0', 'وقف', 'ايقاف', 'إيقاف']);
+    }
+    function helpWordsCache() {
+      return wordList(settings.helpWords || ['مساعدة', 'help', 'أوامر']);
+    }
+
+    function detectIntent(text) {
+      const variants = allNorm(text);
+      if (!variants.length) return null;
+      for (let v = 0; v < variants.length; v++) {
+        const n = variants[v];
+        const clean = stripFiller(n);
+        const compact = n.replace(/\s+/g, '');
+
+        // 1) إيقاف الرقصة بأي صيغة (حتى مقلوبة)
+        if (stopWordsCache().some(function (w) { return wordMatches(n, w); }) ||
+            STOP_HINTS.some(function (h) { return compact.indexOf(normalize(h).replace(/\s+/g, '')) !== -1; })) {
+          return { kind: 'stop', name: 'إيقاف الرقصة' };
+        }
+        // 2) طلب الأوامر بأي صيغة
+        if (helpWordsCache().some(function (w) { return wordMatches(n, w); }) ||
+            HELP_HINTS.some(function (h) {
+              const hh = normalize(h).replace(/\s+/g, '');
+              return hh && (compact.indexOf(hh) !== -1 || clean.indexOf(normalize(h)) !== -1);
+            })) {
+          return { kind: 'help', name: 'قائمة الأوامر' };
+        }
+        // 3) تحريك فوق / تحت بأي صيغة
+        if (moveCfg.enabled !== false) {
+          const upW = wordList(moveCfg.upWords || ['فوق']).concat(['فوق', 'اطلع', 'ارفعني', 'ارفع', 'صعدني', 'صعد', 'عالي', 'up']);
+          const downW = wordList(moveCfg.downWords || ['تحت']).concat(['تحت', 'انزلني', 'انزل', 'نزلني', 'نزل', 'هابط', 'down']);
+          if (upW.some(function (w) { return wordMatches(clean || n, w); }) && !downW.some(function (w) { return wordMatches(clean || n, w); })) {
+            return { kind: 'up', words: upW, sensitive: moveCfg.sensitive === true, access: moveCfg.access || 'public' };
+          }
+          if (downW.some(function (w) { return wordMatches(clean || n, w); })) {
+            return { kind: 'down', words: downW, sensitive: moveCfg.sensitive === true, access: moveCfg.access || 'public' };
+          }
+        }
+      }
+      // 4) مطابقة الأوامر المسجّلة بأي صيغة ومع قلب الحروف/الكلمات
+      return matchCommand(text);
+    }
+
     function matchCommand(text) {
       const prefix = String(settings.prefix || '');
-      let body = String(text || '').trim();
-      if (prefix) {
-        if (normalize(body).indexOf(normalize(prefix)) !== 0) return null;
-        body = body.slice(prefix.length).trim();
-      }
-      const exact = normalize(body);
-      const danceAliases = wordList(settings.danceAliases || ['رقصة', 'رقص', 'dance']);
-      const tpAliases = wordList(settings.teleportAliases || ['انتقال، انتقل، اذهب، tp، go، روح']);
+      const variants = allNorm(text);
+      if (!variants.length) return null;
+      const first = variants[0];
+      if (prefix && first.indexOf(normalize(prefix)) !== 0) return null;
 
-      let scope = null;
-      let stripped = exact;
-      for (let i = 0; i < danceAliases.length; i++) {
-        const a = danceAliases[i];
-        if (exact === a || exact.indexOf(a + ' ') === 0) {
-          scope = 'dance';
-          stripped = exact.slice(a.length).trim();
-          break;
+      const danceList = commands.filter(function (c) { return c.kind === 'dance' && c.enabled !== false; });
+
+      for (let v = 0; v < variants.length; v++) {
+        const exact = variants[v];
+        const numExact = exact.match(/^\d{1,3}$/);
+        if (numExact) {
+          const dc = danceList[Number(numExact[0]) - 1];
+          if (dc) return dc;
+        }
+        const numAny = exact.match(/\d{1,3}/);
+        if (numAny && /رقص|dance/.test(exact)) {
+          const dc = danceList[Number(numAny[0]) - 1];
+          if (dc) return dc;
         }
       }
-      if (!scope) {
-        for (let i = 0; i < tpAliases.length; i++) {
-          const a = tpAliases[i];
-          if (exact === a || exact.indexOf(a + ' ') === 0) {
-            scope = 'teleport';
-            stripped = exact.slice(a.length).trim();
-            break;
-          }
-        }
-      }
-      // إذا كتب اللاعب الاسم وحده مثل «روح» أو «انتقال»، لا نفرغ النص
-      const candidates = [];
-      if (exact && candidates.indexOf(exact) === -1) candidates.push(exact);
-      if (stripped && stripped !== exact && candidates.indexOf(stripped) === -1) candidates.push(stripped);
 
-      for (let c = 0; c < candidates.length; c++) {
-        const candidate = candidates[c];
+      let best = null, bestScore = 0;
+      for (let v = 0; v < variants.length; v++) {
+        const exact = variants[v];
+        const strippedAll = stripFiller(exact);
         for (let i = 0; i < commands.length; i++) {
           const cmd = commands[i];
-          if (scope && cmd.words.indexOf(exact) === -1 && cmd.kind !== scope && !(scope === 'dance' && cmd.kind === 'custom')) continue;
-          if (cmd.words.indexOf(candidate) !== -1) return cmd;
-        }
-        // مطابقة اسم الرقصة بالاسم كمان (مثال: رقصة ماكارينا)
-        if (!scope || scope === 'dance') {
-          for (let i = 0; i < commands.length; i++) {
-            const cmd = commands[i];
-            if (cmd.kind !== 'dance' && cmd.kind !== 'custom') continue;
-            const n = normalize(cmd.ref && cmd.ref.name);
-            if (n && (n === candidate || candidate.indexOf(n + ' ') === 0)) return cmd;
+          if (cmd.enabled === false) continue;
+          let score = 0;
+          for (let j = 0; j < cmd.words.length; j++) {
+            if (cmd.words[j] === exact || cmd.words[j] === strippedAll) { score = 4; break; }
           }
+          if (!score) {
+            for (let j = 0; j < cmd.words.length; j++) {
+              if (wordMatches(exact, cmd.words[j])) { score = Math.max(score, 3); break; }
+            }
+          }
+          if (!score && strippedAll) {
+            for (let j = 0; j < cmd.words.length; j++) {
+              if (wordMatches(strippedAll, cmd.words[j])) { score = Math.max(score, 2); break; }
+            }
+          }
+          if (!score && (cmd.kind === 'dance' || cmd.kind === 'custom')) {
+            const nm = normalize(cmd.ref && cmd.ref.name);
+            if (nm && (wordMatches(exact, nm) || (strippedAll && wordMatches(strippedAll, nm)))) score = 1;
+          }
+          if (score > bestScore) { bestScore = score; best = cmd; }
         }
+        if (bestScore >= 4) break;
       }
-      return null;
+      return best;
     }
 
     function roleOf(user) {
@@ -395,18 +563,19 @@
     function helpText(user) {
       const role = roleOf(user);
       const lines = [String(botCfg.helpTitle || 'أوامر البوت 🎮') + ' — رتبتك: ' + roleLabel(role)];
-      lines.push('⏹️ توقف / 0 : إيقاف الرقصة');
+      lines.push('⏹️ إيقاف الرقصة: توقف / 0 / stop / اوقف (أي صيغة)');
       const moveWords = (wordList(moveCfg.upWords || ['فوق']).concat(wordList(moveCfg.downWords || ['تحت']))).join(' / ');
       if (moveCfg.enabled !== false) lines.push('↕ ' + moveWords);
       const pubDests = destinations.filter(function (d) { return d.enabled !== false && (d.access || 'public') !== 'vip'; });
       const vipDests = destinations.filter(function (d) { return d.enabled !== false && (d.access || 'public') === 'vip'; });
-      if (pubDests.length) lines.push('📍 عام: ' + pubDests.map(function(d){ return wordList(d.words)[0] || d.name; }).join('، '));
-      if (vipDests.length && (role === 'vip' || role === 'admin' || role === 'owner')) lines.push('⭐ VIP: ' + vipDests.map(function(d){ return wordList(d.words)[0] || d.name; }).join('، '));
-      lines.push('💃 الرقصات: اكتب رقم (1-' + dances.filter(function(d){return d.enabled!==false;}).length + ') أو "رقصة <رقم>"');
+      if (pubDests.length) lines.push('📍 عام: ' + pubDests.map(function(d){ return wordList(d.words).join('/'); }).join(' • '));
+      if (vipDests.length && (role === 'vip' || role === 'admin' || role === 'owner')) lines.push('⭐ VIP: ' + vipDests.map(function(d){ return wordList(d.words).join('/'); }).join(' • '));
+      const activeDances = dances.filter(function (d) { return d.enabled !== false; });
+      lines.push('💃 الرقصات: 1-' + activeDances.length + ' أو اسم الرقصة (مثال: رقصة 5 / ماكارينا)');
       if (role === 'admin' || role === 'owner') {
-        lines.push('🛠️ إدارة: ضع انتقال <اسم> هنا | اضف vip <اسم> | ازل vip <اسم> | قائمة vip | حذف انتقال <اسم> | قائمة الانتقالات');
+        lines.push('🛠️ إدارة: ضع انتقال <اسم> هنا ← عام/VIP • اضف/ازل vip <اسم> • قائمة vip • حذف انتقال <اسم> • قائمة الانتقالات');
       }
-      if (role === 'owner') lines.push('👑 مالك: اضف مشرف <اسم> | ازل مشرف <اسم> | قائمة المشرفين');
+      if (role === 'owner') lines.push('👑 مالك: اضف/ازل مشرف <اسم> • قائمة المشرفين');
       return lines.join('\n').slice(0, 480);
     }
 
@@ -473,6 +642,15 @@
 
     function parseAdminCommand(user, text) {
       if (!isBotAdmin(user)) return null;
+      const variants = arabicVariants(text);
+      for (let vi = 0; vi < variants.length; vi++) {
+        const res = parseAdminCommandOnce(user, variants[vi]);
+        if (res) return res;
+      }
+      return null;
+    }
+
+    function parseAdminCommandOnce(user, text) {
       const raw = String(text || '').trim();
       const low = normalize(raw);
       const m = function(re){ return raw.match(re); };
@@ -575,7 +753,7 @@
       const isPanel = user.id === 'owner_panel';
       if (isPanel) user = Object.assign({}, user, { id: botUserId || user.id, _panel: true });
       if (settings.ignoreWhispers && isWhisper) return;
-      const text = String(message || '').trim();
+      const text = repairMojibake(String(message || '')).trim();
       if (!text) return;
 
       // أوامر الإدارة داخل اللعبة (للمالك/المشرفين فقط) - وليست VIP
@@ -585,24 +763,24 @@
         return;
       }
 
-      const helpWords = wordList(settings.helpWords || ['مساعدة', 'help', 'أوامر']);
-      const stopWords = wordList(settings.stopWords || ['توقف', 'stop', '0', 'وقف', 'ايقاف', 'إيقاف']);
       const prefix = String(settings.prefix || '');
       let check = normalize(text);
       if (prefix && check.indexOf(normalize(prefix)) === 0) check = normalize(text.slice(prefix.length));
-      if (helpWords.indexOf(check) !== -1) {
+      const intent = detectIntent(text);
+      if (intent && intent.kind === 'help') {
         if (!allowedUser(user, { id: 'help', access: 'public' })) return;
-        reply(helpText(user), user, true);
+        emitCommand({ user: user.username || user.id, userId: user.id, text: text, kind: 'help', name: 'قائمة الأوامر', ok: true });
+        reply(helpText(user), user, settings.helpWhisper === true);
         return;
       }
-      if (stopWords.indexOf(check) !== -1) {
+      if (intent && intent.kind === 'stop') {
         stopDanceForUser(user.id);
         emitCommand({ user: user.username || user.id, userId: user.id, text: text, kind: 'stop', name: 'إيقاف الرقصة', ok: true });
         reply('⏹️ تم إيقاف الرقصة', user, true);
         return;
       }
 
-      const cmd = matchCommand(text);
+      const cmd = intent;
       if (!cmd) {
         // رد مختصر فقط إذا بدا أن اللاعب يكتب أمراً (حتى لا نزعج المحادثة العادية)
         const looksLikeCommand = (prefix && check.indexOf(normalize(prefix)) === 0) ||
@@ -740,8 +918,10 @@
               }
             }
             if (badId) {
+              // أوقف كل الحلقات التي ترسل هذا الإيموت فوراً
+              danceLoops.forEach(function (l, uid) { if (l.emoteId === badId) stopDanceLoop(uid); });
               const bad = dances.find(function (d) { return d.emoteId === badId; });
-              if (bad) {
+              if (bad && bad.enabled !== false) {
                 bad.enabled = false;
                 refreshCommands();
                 persistConfig();
@@ -847,6 +1027,20 @@
 
     return {
       stop: stop,
+      updateConfig: updateConfig,
+      getDiagnostics: function () {
+        return {
+          connected: !!(ws && ws.readyState === 1),
+          botUserId: botUserId,
+          roomId: roomId,
+          commands: commands.length,
+          dances: dances.length,
+          activeDances: dances.filter(function (d) { return d.enabled !== false; }).length,
+          destinations: destinations.length,
+          activeLoops: danceLoops.size,
+          positions: positions.size
+        };
+      },
       sendChat: sendChat,
       playEmote: playEmote,
       teleport: teleport,

@@ -116,6 +116,135 @@ function saveAccount(user, cfg) {
   fs.writeFileSync(accountPath(user), JSON.stringify(cfg, null, 2), 'utf8');
 }
 
+function applyLiveConfig(user) {
+  if (bot && running && typeof bot.updateConfig === 'function' && currentOwner === user) {
+    try { bot.updateConfig(config); pushLog('⚡ الأوامر والإعدادات طُبّقت مباشرة على البوت دون إعادة اتصال', 'info'); return true; }
+    catch (e) { pushLog('⚠️ تعذّر التحديث المباشر: ' + e.message, 'error'); }
+  }
+  return false;
+}
+
+function wordArr(v) {
+  return String(v || '').split(/[،,؛;\n|\/]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+}
+
+function catalogOf(cfg) {
+  const st = cfg.settings || {}, mv = cfg.movement || {}, bt = cfg.bot || {};
+  const list = [];
+  list.push({ kind: 'system', id: 'stopWords', category: 'أساسية', name: 'إيقاف الرقصة', words: st.stopWords || '', access: 'public', enabled: true, description: 'توقف / 0 / stop / اوقف — يوقف أي رقصة فوراً', settingsKey: 'stopWords' });
+  list.push({ kind: 'system', id: 'helpWords', category: 'أساسية', name: 'قائمة الأوامر', words: st.helpWords || '', access: 'public', enabled: true, description: 'اوامر / مساعدة / help — يرسل الأوامر حسب رتبة اللاعب', settingsKey: 'helpWords' });
+  list.push({ kind: 'system', id: 'upWords', category: 'حركة', name: 'تحريك لأعلى', words: mv.upWords || '', access: mv.access || 'public', enabled: mv.enabled !== false, description: 'يرفع اللاعب خطوة لأعلى', settingsKey: 'movement.upWords' });
+  list.push({ kind: 'system', id: 'downWords', category: 'حركة', name: 'تحريك لأسفل', words: mv.downWords || '', access: mv.access || 'public', enabled: mv.enabled !== false, description: 'ينزل اللاعب خطوة لأسفل', settingsKey: 'movement.downWords' });
+  list.push({ kind: 'system', id: 'danceAliases', category: 'رقصات', name: 'بادئات الرقص', words: st.danceAliases || '', access: 'public', enabled: true, description: 'رقصة / رقص / dance', settingsKey: 'danceAliases' });
+  list.push({ kind: 'system', id: 'teleportAliases', category: 'انتقال', name: 'بادئات الانتقال', words: st.teleportAliases || '', access: 'public', enabled: true, description: 'روح / انتقل / اذهب / tp / go', settingsKey: 'teleportAliases' });
+  list.push({ kind: 'system', id: 'welcomeMessage', category: 'ترحيب', name: 'رسالة الترحيب بالداخل', words: bt.welcomeMessage || '', access: 'public', enabled: st.welcomeOnJoin !== false, description: 'تُرسل في شات الروم عند دخول أي لاعب، مع {name} لاسمه', settingsKey: 'bot.welcomeMessage' });
+  (cfg.dances || []).forEach(function (d, i) {
+    list.push({ kind: 'dance', id: d.id || ('d' + (i + 1)), category: 'رقصة', name: d.name || d.emoteId || 'رقصة', words: d.words || '', emoteId: d.emoteId || '', access: d.access || 'public', enabled: d.enabled !== false, description: 'إيموت: ' + (d.emoteId || '') + (d.access === 'vip' ? ' (VIP)' : '') });
+  });
+  (cfg.destinations || []).forEach(function (d, i) {
+    list.push({ kind: 'destination', id: d.id || ('t' + (i + 1)), category: 'انتقال', name: d.name || 'وجهة', words: d.words || '', coords: [d.x, d.y, d.z], access: d.access || 'public', enabled: d.enabled !== false, description: 'إحداثيات (' + [d.x, d.y, d.z].join(', ') + ')' });
+  });
+  (cfg.customCommands || []).forEach(function (c, i) {
+    list.push({ kind: 'custom', id: c.id || ('c' + (i + 1)), category: 'أمر إضافي', name: c.name || '', words: c.words || '', access: c.access || 'public', enabled: c.enabled !== false, description: 'أمر مخصص' });
+  });
+  return list;
+}
+
+function runDoctor(user, problem) {
+  const cfg = config || loadAccount(user);
+  const report = [];
+  const fixes = [];
+  const text = String(problem || '').toLowerCase();
+  const full = !text.trim() || /فحص|شامل|كل|صلح|اصلح|عطل|مشاكل|لا يشتغل|لا يتفاعل|fix|all|check/i.test(text);
+  const wants = function (words) { return full || words.some(function (w) { return text.indexOf(w) !== -1; }); };
+  let changed = false;
+
+  function note(fix, detail) { fixes.push(fix); report.push('✅ ' + fix + (detail ? ' — ' + detail : '')); }
+  function info(msg) { report.push('ℹ️ ' + msg); }
+
+  // 1) فحص العربية المقلوبة / أي صيغة / الأوامر الأساسية
+  if (wants(['توقف', 'رقص', 'اوامر', 'امر', 'عربي', 'مقلوب', 'حروف', 'تفاعل', ' stop', 'help', 'command'])) {
+    const st = cfg.settings || {};
+    const defaultStop = 'توقف، stop، 0، وقف، ايقاف، إيقاف، كفو، خلاص، اوقف، اوقف الرقصة';
+    const defaultHelp = 'مساعدة، help، أوامر، اوامر، قائمة الاوامر، ساعدني';
+    const sw = wordArr(st.stopWords), hw = wordArr(st.helpWords);
+    ['توقف', '0', 'stop', 'اوقف', 'كفو', 'خلاص'].forEach(function (w) { if (sw.indexOf(w) === -1) sw.push(w); });
+    ['اوامر', 'أوامر', 'مساعدة', 'help', 'قائمة الاوامر'].forEach(function (w) { if (hw.indexOf(w) === -1) hw.push(w); });
+    const stopStr = sw.join('، '), helpStr = hw.join('، ');
+    if (stopStr !== st.stopWords || helpStr !== st.helpWords) {
+      st.stopWords = stopStr; st.helpWords = helpStr; changed = true;
+      note('توسيع كلمات الإيقاف والأوامر لكل الصيغ (ومع قلب الحروف)', 'يعمل الآن أي: توقف / فقوت / 0 / stop / اوقف / كفو / اوامر / رمواا');
+    }
+    if (st.helpWhisper === true) { st.helpWhisper = false; changed = true; note('إظهار قائمة الأوامر في شات الروم', 'حتى لا تفوتك الهمسة'); }
+    if (st.ignoreWhispers) { st.ignoreWhispers = false; changed = true; note('تفعيل استقبال الهمسات'); }
+    if (Number(st.cooldownMs) > 600) { st.cooldownMs = 600; changed = true; note('ضبط زمن الانتظار إلى 600ms', 'استجابة أسرع'); }
+    if (st.replyMode === 'off') { st.replyMode = 'smart'; changed = true; note('تفعيل ردود البوت'); }
+  }
+
+  // 2) الترحيب باللاعبين
+  if (wants(['ترحيب', 'دخول', 'لاعب', 'اسم', 'welcome'])) {
+    const bt = cfg.bot || {}, st = cfg.settings || {};
+    if (st.welcomeOnJoin === false) { st.welcomeOnJoin = true; changed = true; note('تفعيل الترحيب عند الدخول'); }
+    if (!/{name}|%name%/.test(String(bt.welcomeMessage || ''))) {
+      bt.welcomeMessage = 'أهلاً بك يا {name} 👋 مرحباً في الروم! اكتب «اوامر» لمعرفة أوامر البوت 🎉';
+      changed = true; note('تحديث رسالة الترحيب لتذكر اسم اللاعب');
+    }
+  }
+
+  // 3) الانتقالات والإحداثيات الوهمية
+  if (wants(['انتقال', 'احداثيات', 'روح', 'مكان', 'نقل', 'tp', 'coordinates'])) {
+    const before = (cfg.destinations || []).length;
+    cfg.destinations = (cfg.destinations || []).filter(function (d) {
+      const zero = Number(d.x || 0) === 0 && Number(d.y || 0) === 0 && Number(d.z || 0) === 0;
+      return !(zero && (d.name === 'ط' || d.name === 'طائ'));
+    });
+    if (cfg.destinations.length !== before) { changed = true; note('حذف وجهات وهمية بإحداثيات صفر'); }
+    let entrance = cfg.destinations.find(function (d) { return d.name === 'المدخل'; });
+    if (!entrance) {
+      entrance = { id: 't_entrance', name: 'المدخل', words: 'مدخل، روح', x: 0, y: 0, z: 0, facing: 'FrontRight', access: 'public', enabled: true };
+      cfg.destinations.unshift(entrance); changed = true; note('إضافة انتقال «المدخل» / «روح»');
+    } else {
+      const ws = wordArr(entrance.words);
+      if (ws.indexOf('روح') === -1) { ws.push('روح'); entrance.words = ws.join('، '); changed = true; note('ربط كلمة «روح» بالمدخل'); }
+    }
+  }
+
+  // 4) الرقصات غير المتاحة / المعطلة
+  if (wants(['رقص', 'ايموت', 'emote', 'not free', 'خاص', 'مجاني', 'تكرار'])) {
+    const badIds = [];
+    logs.slice(-150).forEach(function (l) {
+      const m = String(l.text || '').match(/تعطيل رقصة غير متاحة:s*S+s+(S+)/);
+      if (m) badIds.push(m[1]);
+      else if (/Emote is not free/i.test(l.text || '')) badIds.push('__unknown__');
+    });
+    let disabled = 0;
+    (cfg.dances || []).forEach(function (d) {
+      if (badIds.indexOf(d.emoteId) !== -1 && d.enabled !== false) { d.enabled = false; disabled++; }
+    });
+    if (disabled) { changed = true; note('تعطيل ' + disabled + ' رقصة غير مجانية رفضها Highrise'); }
+    const active = (cfg.dances || []).filter(function (d) { return d.enabled !== false; }).length;
+    info('الرقصات النشطة حالياً: ' + active + ' — تُكرَّر تلقائياً كل 8 ثوانٍ حتى تكتب «توقف»');
+  }
+
+  // 5) حفظ وتطبيق + إعادة تشغيل عند انقطاع الاتصال
+  if (changed) {
+    saveAccount(user, cfg);
+    config = cfg;
+    if (!applyLiveConfig(user) && !running) startBot(user);
+    pushLog('🛠️ الطبيب الذكي: تم تطبيق ' + fixes.length + ' إصلاح(ات)', 'info');
+    broadcast('status', getState(), true);
+  }
+  const diag = bot && typeof bot.getDiagnostics === 'function' ? bot.getDiagnostics() : {};
+  if (diag.connected === false && running) {
+    startBot(user);
+    note('إعادة تشغيل اتصال البوت', 'كان غير متصل');
+  }
+  info('حالة البوت: ' + (status.connected ? 'متصل ✅' : 'غير متصل ⚠️') + ' · الأوامر: ' + (diag.commands || catalogOf(cfg).length) + ' · الرقصات النشطة: ' + (diag.activeDances || (cfg.dances || []).filter(function (d) { return d.enabled !== false; }).length));
+  info('نصيغة: Highrise قد يقلب الحروف العربية — البوت الآن يفهم النص الطبيعي والمقلوب بأي صيغة.');
+  return { ok: true, fixes: fixes, report: report, connected: !!status.connected };
+}
+
+
 function getState() {
   return { running: running, status: status, config: config, owner: currentOwner, tunnel: getTunnelState(), watchdog: watchdogEnabled, commandLog: commandLog.slice(-120) };
 }
@@ -609,10 +738,23 @@ const server = http.createServer(async function (req, res) {
     return;
   }
 
+  if (p === '/api/doctor' && req.method === 'GET') {
+    if (!isOwner(user)) { json(res, 403, { ok: false, error: 'للمالك فقط' }); return; }
+    json(res, 200, { ok: true, status: status.connected, commands: (config ? catalogOf(config) : []).length });
+    return;
+  }
+
+  if (p === '/api/commands/catalog' && req.method === 'GET') {
+    if (!isOwner(user)) { json(res, 403, { ok: false, error: 'للمالك فقط' }); return; }
+    const cfg = config || loadAccount(user);
+    json(res, 200, { ok: true, commands: catalogOf(cfg) });
+    return;
+  }
+
   if (p.startsWith('/api/') && req.method === 'POST') {
     try {
       const body = await readBody(req);
-      const ownerOnly = ['/api/start','/api/stop','/api/broadcast','/api/tunnel/start','/api/watchdog','/api/autodeploy','/api/exec'];
+      const ownerOnly = ['/api/start','/api/stop','/api/broadcast','/api/tunnel/start','/api/watchdog','/api/autodeploy','/api/exec','/api/doctor','/api/commands/update'];
       if (ownerOnly.indexOf(p) !== -1 && !isOwner(user)) {
         json(res, 403, { ok: false, error: 'هذا الإجراء للمالك فقط' }); return;
       }
@@ -636,7 +778,7 @@ const server = http.createServer(async function (req, res) {
             stopBot(true);
             status.error = 'تم مسح التوكن أو Room ID — أعد إخدالهما للتشغيل';
             broadcast('status', getState(), true);
-          } else startBot(user);
+          } else if (!applyLiveConfig(user)) startBot(user);
         }
       }
       if (p === '/api/start') startBot(user);
@@ -673,6 +815,43 @@ const server = http.createServer(async function (req, res) {
         }
         const entry = { time: new Date().toLocaleTimeString('ar'), type: 'manual_' + action, user: 'المالك', text: String(body.text || body.emoteId || action).slice(0,120), ok: true };
         commandLog.push(entry); if (commandLog.length > 300) commandLog.shift(); broadcast('command', entry, false);
+      }
+      else if (p === '/api/doctor') {
+        const out = runDoctor(user, body.problem || '');
+        json(res, 200, out);
+        return;
+      }
+      else if (p === '/api/commands/update') {
+        const cfg = config || loadAccount(user);
+        const kind = String(body.kind || '');
+        const id = String(body.id || '');
+        let target = null;
+        if (kind === 'system') {
+          const key = String(body.settingsKey || id);
+          const parts = key.split('.');
+          let obj = cfg;
+          for (let i = 0; i < parts.length - 1; i++) { obj = obj[parts[i]] = obj[parts[i]] || {}; }
+          obj[parts[parts.length - 1]] = String(body.words || '').slice(0, 500);
+          if (key === 'bot.welcomeMessage') cfg.settings.welcomeOnJoin = body.enabled !== false;
+          if (key === 'movement.upWords' || key === 'movement.downWords') cfg.movement.enabled = body.enabled !== false;
+          target = { key: key };
+        } else {
+          const arrName = kind === 'dance' ? 'dances' : kind === 'destination' ? 'destinations' : 'customCommands';
+          const arr = cfg[arrName] || [];
+          target = arr.find(function (x, i) { return String(x.id || ('x' + i)) === id; });
+          if (!target) { json(res, 404, { ok: false, error: 'الأمر غير موجود' }); return; }
+          if (body.name != null) target.name = String(body.name).slice(0, 80);
+          if (body.words != null) target.words = String(body.words).slice(0, 300);
+          if (body.enabled != null) target.enabled = body.enabled !== false;
+          if (body.access != null) target.access = body.access === 'vip' ? 'vip' : 'public';
+        }
+        saveAccount(user, cfg);
+        config = cfg;
+        applyLiveConfig(user);
+        pushLog('✏️ تعديل أمر: ' + (body.name || id) + ' ← ' + (body.words || ''), 'info');
+        broadcast('status', getState(), true);
+        json(res, 200, { ok: true, command: kind === 'system' ? target : { id: target.id, name: target.name, words: target.words, enabled: target.enabled } });
+        return;
       }
       else if (p === '/api/tunnel/start') { await startTunnel(); }
       else if (p === '/api/watchdog') {
