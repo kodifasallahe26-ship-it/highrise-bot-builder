@@ -113,6 +113,7 @@ function loadAccount(user) {
 }
 
 function saveAccount(user, cfg) {
+  cfg.__savedAt = Date.now();
   fs.writeFileSync(accountPath(user), JSON.stringify(cfg, null, 2), 'utf8');
 }
 
@@ -165,8 +166,6 @@ function runDoctor(user, problem) {
   // 1) فحص العربية المقلوبة / أي صيغة / الأوامر الأساسية
   if (wants(['توقف', 'رقص', 'اوامر', 'امر', 'عربي', 'مقلوب', 'حروف', 'تفاعل', ' stop', 'help', 'command'])) {
     const st = cfg.settings || {};
-    const defaultStop = 'توقف، stop، 0، وقف، ايقاف، إيقاف، كفو، خلاص، اوقف، اوقف الرقصة';
-    const defaultHelp = 'مساعدة، help، أوامر، اوامر، قائمة الاوامر، ساعدني';
     const sw = wordArr(st.stopWords), hw = wordArr(st.helpWords);
     ['توقف', '0', 'stop', 'اوقف', 'كفو', 'خلاص'].forEach(function (w) { if (sw.indexOf(w) === -1) sw.push(w); });
     ['اوامر', 'أوامر', 'مساعدة', 'help', 'قائمة الاوامر'].forEach(function (w) { if (hw.indexOf(w) === -1) hw.push(w); });
@@ -213,7 +212,7 @@ function runDoctor(user, problem) {
   if (wants(['رقص', 'ايموت', 'emote', 'not free', 'خاص', 'مجاني', 'تكرار'])) {
     const badIds = [];
     logs.slice(-150).forEach(function (l) {
-      const m = String(l.text || '').match(/تعطيل رقصة غير متاحة:s*S+s+(S+)/);
+      const m = String(l.text || '').match(/تعطيل رقصة غير متاحة:\s*\S+\s+(\S+)/);
       if (m) badIds.push(m[1]);
       else if (/Emote is not free/i.test(l.text || '')) badIds.push('__unknown__');
     });
@@ -326,7 +325,7 @@ function startBot(owner) {
   const runCfg = Object.assign(clone(config), {
     noExit: true,
     noConsole: true,
-    onLog: pushLog,
+    onLog: function (text, level) { pushLog(text, level, true); },
     onStatus: function (s) {
       status = Object.assign(status, s);
       if (s.connected) status.error = null;

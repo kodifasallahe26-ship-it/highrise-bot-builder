@@ -124,21 +124,57 @@
       return s;
     }
 
+    function decodeEntities(str) {
+      return String(str == null ? '' : str)
+        .replace(/&#(x[0-9a-f]+|\d+);?/gi, function (m, code) {
+          const n = code[0] === 'x' || code[0] === 'X' ? parseInt(code.slice(1), 16) : parseInt(code, 10);
+          return Number.isFinite(n) && n > 0 && n <= 0x10FFFF ? String.fromCodePoint(n) : m;
+        })
+        .replace(/&(amp|lt|gt|quot|apos);/gi, function (m, e) {
+          return ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[e.toLowerCase()] || m;
+        });
+    }
+
+    function cleanRaw(str) {
+      let raw = decodeEntities(repairMojibake(String(str == null ? '' : str)));
+      if (/\\u[0-9a-fA-F]{4}/.test(raw)) {
+        try { raw = raw.replace(/\\u([0-9a-fA-F]{4})/g, function (m, h) { return String.fromCharCode(parseInt(h, 16)); }); } catch (e) {}
+      }
+      if (/%[0-9A-Fa-f]{2}/.test(raw)) {
+        try { const d = decodeURIComponent(raw); if (/[\u0600-\u06FF]/.test(d)) raw = d; } catch (e) {}
+      }
+      if (/^[A-Za-z0-9+/=]+$/.test(raw) && raw.length >= 8 && raw.length % 4 === 0) {
+        try {
+          const d = Buffer.from(raw, 'base64').toString('utf8');
+          if (/[\u0600-\u06FF]/.test(d) && !/[\uFFFD]/.test(d)) raw = d;
+        } catch (e) {}
+      }
+      // إزالة محارف الاتجاه والربط غير المرئية التي ترسلها الألعاب مع العربية
+      raw = raw.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\u061C\uFEFF]/g, '');
+      // تحويل أشكال العرض العربية (ﺗﻮﻗﻒ) والحروف الكاملة إلى صيغة Unicode القياسية
+      try { raw = raw.normalize('NFKC'); } catch (e) {}
+      return raw;
+    }
+
     function normalize(text) {
-      const raw = repairMojibake(text == null ? '' : String(text));
+      const raw = cleanRaw(text);
       return raw
-        .replace(/[\u064B-\u065F\u0670\u0640\u200F\u200E]/g, '')
+        .replace(/[\u064B-\u065F\u0670\u0640\u0300-\u036F]/g, '')
         .replace(/[أإآٱ]/g, 'ا')
         .replace(/ى/g, 'ي')
         .replace(/ة/g, 'ه')
-        .replace(/[؟?!.,،؛:«»"'`]/g, ' ')
-        .trim().replace(/\s+/g, ' ').toLowerCase();
+        .replace(/ؤ/g, 'و')
+        .replace(/ئ/g, 'ي')
+        .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+        .replace(/[۰-۹]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim().toLowerCase();
     }
 
     function reverseChars(str) { return Array.from(String(str || '')).reverse().join(''); }
 
     function arabicVariants(text) {
-      const base = repairMojibake(String(text == null ? '' : text)).trim();
+      const base = cleanRaw(text).trim();
       const out = [base];
       const add = function (v) { const t = String(v || '').trim(); if (t && out.indexOf(t) === -1) out.push(t); };
       add(reverseChars(base));
@@ -164,7 +200,9 @@
       'سوي', 'اعمل', 'نفذ', 'دير', 'خليني', 'خليني اروح', 'نقلني', 'وصلني', 'روحني', 'روحني الي',
       'رقصة', 'رقص', 'دance', 'dance', 'انتقال', 'انتقل', 'اذهب', 'اذهبي', 'روح', 'روحي', 'tp', 'go', 'to',
       'الي', 'الی', 'عند', 'في', 'بـ', 'على', 'مكان', 'المكان', 'وجهة', 'الوجهة', 'الان', 'الحين', 'الآن',
-      'الروم', 'هنا', 'هناك', 'ممكن', 'ممكن تسوي', 'تقدر', 'تقدر تسوي', 'شو', 'وش', 'اي', 'أي'
+      'الروم', 'هنا', 'هناك', 'ممكن', 'ممكن تسوي', 'تقدر', 'تقدر تسوي', 'شو', 'وش', 'اي', 'أي',
+      'hey bot', 'hi bot', 'bot', 'do', 'make', 'want', 'i want', 'please do', 'move me', 'send me',
+      'take me', 'give me', 'me to', 'por favor', 'svp', 'bitte', 'lütfen', 'lütfen bot'
     ];
 
     function stripFiller(norm) {
@@ -207,6 +245,7 @@
       if (w.length >= 4 && (t.indexOf(w) !== -1 || (fw.length >= 4 && ft.indexOf(fw) !== -1))) return true;
       if (w.length >= 4 && tokens.some(function (tk) { return tk.length >= 4 && levenshtein(tk, w) <= (w.length >= 7 ? 2 : 1); })) return true;
       if (fw.length >= 4 && levenshtein(ft, fw) <= (fw.length >= 8 ? 2 : 1)) return true;
+      if (tClean.length >= 4 && wClean.length >= 4 && levenshtein(tClean, wClean) <= (wClean.length >= 8 ? 3 : 1)) return true;
       return false;
     }
 
@@ -448,8 +487,8 @@
       log('🔄 تم تطبيق الإعدادات والأوامر مباشرة دون إعادة اتصال');
     }
 
-    const STOP_HINTS = ['توقف', 'اوقف', 'وقف', 'كفو', 'كفى', 'خلاص', 'استراح', 'استراحة', 'بلا رقص', 'لا رقص', 'انهاء الرقص', 'الغاء الرقص', 'stop', 'halt', 'cancel', 'freeze', 'idle'];
-    const HELP_HINTS = ['اوامر', 'الاوامر', 'مساعدة', 'ساعد', 'ساعدني', 'قائمة الاوامر', 'الاوامر المتاحة', 'ماذا تقدر', 'شو تقدر', 'وش تقدر', 'ايشي تقدر', 'وش عندك', 'دليل', 'help', 'commands', 'list', 'menu'];
+    const STOP_HINTS = ['توقف', 'اوقف', 'وقف', 'كفو', 'كفى', 'خلاص', 'استراح', 'استراحة', 'بلا رقص', 'لا رقص', 'انهاء الرقص', 'الغاء الرقص', 'لا ترقص', '停止', 'stop', 'halt', 'cancel', 'freeze', 'idle', 'enough', 'arrete', 'arrête', 'parar', 'alto', 'basta', 'dur', 'yeter', 'стоп', 'хватит'];
+    const HELP_HINTS = ['اوامر', 'الاوامر', 'مساعدة', 'ساعد', 'ساعدني', 'قائمة الاوامر', 'الاوامر المتاحة', 'ماذا تقدر', 'شو تقدر', 'وش تقدر', 'ايشي تقدر', 'وش عندك', 'دليل', 'help', 'commands', 'command list', 'list', 'menu', 'ayuda', 'comandos', 'aide', 'commande', 'hilfe', 'befehle', 'komutlar', '-yardim', 'помощь', 'команды'];
 
     function stopWordsCache() {
       return wordList(settings.stopWords || ['توقف', 'stop', '0', 'وقف', 'ايقاف', 'إيقاف']);
@@ -481,8 +520,8 @@
         }
         // 3) تحريك فوق / تحت بأي صيغة
         if (moveCfg.enabled !== false) {
-          const upW = wordList(moveCfg.upWords || ['فوق']).concat(['فوق', 'اطلع', 'ارفعني', 'ارفع', 'صعدني', 'صعد', 'عالي', 'up']);
-          const downW = wordList(moveCfg.downWords || ['تحت']).concat(['تحت', 'انزلني', 'انزل', 'نزلني', 'نزل', 'هابط', 'down']);
+          const upW = wordList(moveCfg.upWords || ['فوق']).concat(['فوق', 'اطلع', 'ارفعني', 'ارفع', 'صعدني', 'صعد', 'عالي', 'فوق خطوه', 'up', 'upstairs', 'rise', 'subir', 'monte', 'arriba', 'hoch', 'yukari', 'вверх']);
+          const downW = wordList(moveCfg.downWords || ['تحت']).concat(['تحت', 'انزلني', 'انزل', 'نزلني', 'نزل', 'هابط', 'تحت خطوه', 'down', 'downstairs', 'lower', 'bajar', 'descend', 'abajo', 'runter', 'asagi', 'вниз']);
           if (upW.some(function (w) { return wordMatches(clean || n, w); }) && !downW.some(function (w) { return wordMatches(clean || n, w); })) {
             return { kind: 'up', words: upW, sensitive: moveCfg.sensitive === true, access: moveCfg.access || 'public' };
           }
@@ -886,6 +925,11 @@
           refreshPositions();
           break;
         case 'ChatEvent':
+          if (settings.logChatRaw !== false) {
+            const rawMsg = String(data && data.message || '');
+            const cps = Array.from(rawMsg).slice(0, 40).map(function (ch) { return ch.codePointAt(0).toString(16); }).join(' ');
+            log('📥 رسالة واردة من ' + ((data && data.user && data.user.username) || '?') + ': ' + rawMsg + ' [' + cps + ']');
+          }
           handleChat(data.user, data.message, !!data.whisper);
           break;
         case 'UserJoinedEvent':

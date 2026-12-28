@@ -84,13 +84,18 @@
     setTimeout(function () { el.remove(); }, 3200);
   }
 
+  const BACKUP_KEY = STORAGE_KEY + '_owner_backup';
+  let syncPending = false;
+  let syncChain = Promise.resolve();
+
   function save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+      if (window.__isOwner) {
+        localStorage.setItem(BACKUP_KEY, JSON.stringify({ ts: Date.now(), config: config }));
+      }
       const pill = $('#savedPill');
-      pill.textContent = '✓ محفوظ تلقائياً';
-      clearTimeout(save._t);
-      save._t = setTimeout(function () { pill.textContent = '✓ محفوظ تلقائياً'; }, 1500);
+      pill.textContent = '⏳ جاري الحفظ...';
     } catch (e) {
       toast('تعذّر الحفظ في المتصفح', true);
     }
@@ -986,11 +991,43 @@
   function syncToServer() {
     if (!IS_SERVER || !liveReady) return;
     clearTimeout(syncToServer._t);
-    syncToServer._t = setTimeout(function () {
-      api('/api/config', { config: config }).catch(function (err) {
+    syncPending = true;
+    syncToServer._t = setTimeout(flushSync, 180);
+  }
+
+  function flushSync() {
+    if (!IS_SERVER || !liveReady || !syncPending) return;
+    clearTimeout(syncToServer._t);
+    syncPending = false;
+    const snapshot = clone(config);
+    syncChain = syncChain.then(function () {
+      return api('/api/config', { config: snapshot }).then(function (r) {
+        if (r && r.ok !== false) {
+          const pill = $('#savedPill');
+          if (pill) pill.textContent = '✓ محفوظ على السيرفر';
+        } else throw new Error((r && r.error) || 'لم يتم الحفظ');
+      }).catch(function (err) {
+        syncPending = true;
         toast('تعذّرت مزامنة الإعدادات: ' + err.message, true);
       });
-    }, 450);
+    });
+    return syncChain;
+  }
+
+  async function reloadServerConfig(silent) {
+    if (!IS_SERVER || !liveReady) return;
+    try {
+      await flushSync();
+      const data = await api('/api/state');
+      if (data && data.config) {
+        config = data.config;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+        if (window.__isOwner) localStorage.setItem(BACKUP_KEY, JSON.stringify({ ts: Date.now(), config: config }));
+        renderAll();
+        loadCatalog();
+      }
+      if (!silent) toast('✅ تم تحديث الإعدادات من السيرفر');
+    } catch (e) { if (!silent) toast('تعذّر التحديث: ' + e.message, true); }
   }
 
   function applyTunnelState(t) {
@@ -1160,9 +1197,26 @@
       }
     }).catch(function () {});
 
-    api('/api/state').then(function (data) {
+    api('/api/state').then(async function (data) {
       liveReady = true;
-      if (data.config) { config = data.config; renderAll(); }
+      if (data.config) {
+        config = data.config;
+        // استعادة نسخة المالك تلقائياً إذا أُعيد نشر السيرفر وفقد ملف الإعدادات
+        if (window.__isOwner) {
+          try {
+            const bk = JSON.parse(localStorage.getItem(BACKUP_KEY) || 'null');
+            if (bk && bk.config && (!config.__savedAt || bk.ts > config.__savedAt)) {
+              const restored = clone(bk.config);
+              restored.bot = Object.assign({}, config.bot, restored.bot, { token: config.bot && config.bot.token, roomId: config.bot && config.bot.roomId });
+              restored.__savedAt = bk.ts;
+              config = restored;
+              await api('/api/config', { config: config });
+              toast('✅ تمت استعادة إعداداتك تلقائياً بعد إعادة النشر');
+            }
+          } catch (e) {}
+        }
+        renderAll();
+      }
       (data.logs || []).forEach(function (e) { if (!e.ownerOnly || window.__isOwner) appendLiveLog(e); });
       if (data.commandLog) renderCommandLog(data.commandLog);
       applyLiveState(data);
@@ -1177,9 +1231,10 @@
           const s = JSON.parse(e.data);
           const st = s.state || s;
           applyLiveState(st);
-          if (st.config && !$('#destName')?.matches(':focus') && !document.activeElement?.closest('#permEditorCard,#destEditorCard,#danceEditorCard,#customEditorCard')) {
-        // تحديث خفيف عند تغييرات من داخل اللعبة
-            config = st.config; renderDests(); renderAdminsVips(); updateSimChips(); $('#navDanceCount').textContent = (config.dances||[]).length; $('#navDestCount').textContent = (config.destinations||[]).length;
+          if (st.config && !syncPending && !document.activeElement?.closest('input,textarea,select')) {
+            // تحديث خفيف عند تغييرات من داخل اللعبة (دون الكتابة فوق تعديلات قيد الإدخال)
+            config = st.config;
+            renderAll();
           }
           if (s.tunnel || st.tunnel) applyTunnelState(s.tunnel || st.tunnel);
           if (s.watchdog !== undefined || st.watchdog !== undefined) applyWatchdogState(st);
@@ -1210,6 +1265,17 @@
     renderAll();
     initLive();
     initOwnerPanels();
+
+    // لا نفقد آخر تعديل عند إغلاق الصفحة أو تبديل التبويب بسرعة
+    window.addEventListener('pagehide', function () {
+      if (!IS_SERVER || !syncPending) return;
+      try {
+        navigator.sendBeacon('/api/config', new Blob([JSON.stringify({ config: config })], { type: 'application/json' }));
+      } catch (e) {}
+    });
+    document.addEventListener('focusout', function (e) {
+      if (e.target && e.target.closest && e.target.closest('input,textarea,select') && !syncPending) renderAll();
+    });
 
     $$('.nav-item').forEach(function (b) { b.addEventListener('click', function () { switchTab(b.dataset.tab); }); });
     $('#btnQuickSim').addEventListener('click', function () { switchTab('simulator'); });
@@ -1478,7 +1544,7 @@ $('#btnPermEveryone').addEventListener('click', function () {
       const r = await api('/api/commands/update', body);
       if (!r.ok) throw new Error(r.error || 'تعذّر الحفظ');
       toast('✅ تم الحفظ وتطبيق الأمر فوراً على البوت');
-      await loadCatalog();
+      await reloadServerConfig(true);
     } catch (e) { toast('❌ ' + e.message, true); }
   }
 
@@ -1509,7 +1575,7 @@ $('#btnPermEveryone').addEventListener('click', function () {
         lines.push('البوت: ' + (r.connected ? 'متصل ✅' : 'غير متصل ⚠️'));
         out.textContent = lines.join('\n');
         toast((r.fixes && r.fixes.length) ? ('✅ تم تطبيق ' + r.fixes.length + ' إصلاح') : '✅ الفحص مكتمل — كل شيء سليم');
-        if (window.__isOwner) { refreshRequests(); if ($('#tab-catalog').classList.contains('active')) loadCatalog(); }
+        if (window.__isOwner) { refreshRequests(); await reloadServerConfig(true); }
       } catch (e) { out.textContent = '❌ ' + e.message; toast(e.message, true); }
     }
 
