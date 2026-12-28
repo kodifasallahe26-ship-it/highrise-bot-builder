@@ -1348,7 +1348,7 @@ $('#btnPermEveryone').addEventListener('click', function () {
       const username = ($('#realCmdUser').value || '').trim() || 'AmjedKd';
       if (!text) { toast('اكتب أمرًا أولاً', true); return; }
       try {
-        await api('/api/exec', { method: 'POST', body: { action: 'run', text, username } });
+        await api('/api/exec', { action: 'run', text, username });
         $('#realCmdText').value = '';
         toast('تم إرسال الأمر للبوت الحقيقي ✅');
         refreshCommandLog();
