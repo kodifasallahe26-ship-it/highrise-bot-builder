@@ -443,8 +443,8 @@
     function reply(text, user, sensitive) {
       if (!text || settings.replyMode === 'off') return;
       const mode = settings.replyMode || 'smart';
-      const asWhisper = mode === 'smart' ? !!sensitive : mode === 'whisper';
-      sendChat(String(text), asWhisper ? user.id : null);
+      const asWhisper = !user || !user._panel ? (mode === 'smart' ? !!sensitive : mode === 'whisper') : false;
+      sendChat(String(text), asWhisper && user ? user.id : null);
     }
 
     function computeUpDown(current, isUp) {
@@ -572,6 +572,8 @@
 
     function handleChat(user, message, isWhisper) {
       if (!user || !user.id || user.id === botUserId) return;
+      const isPanel = user.id === 'owner_panel';
+      if (isPanel) user = Object.assign({}, user, { id: botUserId || user.id, _panel: true });
       if (settings.ignoreWhispers && isWhisper) return;
       const text = String(message || '').trim();
       if (!text) return;
