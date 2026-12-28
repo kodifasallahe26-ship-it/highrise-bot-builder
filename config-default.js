@@ -23,7 +23,7 @@ window.DEFAULT_CONFIG = {
     ignoreWhispers: false,
     helpWords: 'مساعدة، help، أوامر',
     danceAliases: 'رقصة، رقص، dance',
-    teleportAliases: 'انتقل، اذهب، tp، go',
+    teleportAliases: 'انتقال، انتقل، اذهب، tp، go، روح',
     logPayloads: false
   },
   movement: {
