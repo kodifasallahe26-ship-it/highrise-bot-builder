@@ -657,6 +657,32 @@
   }
 
   /* ============ المحاكي ============ */
+  /* ============ سجل الأوامر الحقيقي + تنفيذ مباشر ============ */
+  function renderCommandLog(items) {
+    const body = $('#cmdLogBody');
+    const count = $('#cmdLogCount');
+    if (!body) return;
+    const list = Array.isArray(items) ? items.slice().reverse() : [];
+    if (count) count.textContent = String(list.length);
+    if (!list.length) { body.innerHTML = '<tr><td colspan="5" class="empty">لا توجد أوامر منفّذة بعد.</td></tr>'; return; }
+    body.innerHTML = list.slice(0, 80).map(function (e) {
+      return '<tr>' +
+        '<td>' + esc(e.time || '') + '</td>' +
+        '<td>' + esc(e.user || '') + '</td>' +
+        '<td dir="ltr">' + esc(e.text || '') + '</td>' +
+        '<td>' + esc(e.kind || e.type || '') + '</td>' +
+        '<td>' + (e.ok === false ? '❌' : '✅') + '</td>' +
+      '</tr>';
+    }).join('');
+  }
+  async function refreshCommandLog() {
+    if (!IS_SERVER) return;
+    try {
+      const data = await api('/api/commands');
+      if (data && data.ok) renderCommandLog(data.commands || []);
+    } catch (e) { /* ignore */ }
+  }
+
   /* ============ طلبات الحسابات + VIP + المشرفين ============ */
   async function refreshRequests() {
     if (!IS_SERVER || !window.__isOwner) return;
@@ -1127,10 +1153,12 @@
       liveReady = true;
       if (data.config) { config = data.config; renderAll(); }
       (data.logs || []).forEach(function (e) { if (!e.ownerOnly || window.__isOwner) appendLiveLog(e); });
+      if (data.commandLog) renderCommandLog(data.commandLog);
       applyLiveState(data);
       applyTunnelState(data.tunnel);
       applyWatchdogState(data);
       renderManualSteps(data.manualSteps);
+      refreshCommandLog();
       try {
         const es = new EventSource('/api/logs');
         es.addEventListener('log', function (e) { const ev = JSON.parse(e.data); if (!ev.ownerOnly || window.__isOwner) appendLiveLog(ev); });
@@ -1147,6 +1175,8 @@
         });
         es.addEventListener('tunnel', function (e) { applyTunnelState(JSON.parse(e.data)); });
         es.addEventListener('deploy', function (e) { renderDeploySteps(JSON.parse(e.data)); });
+        es.addEventListener('command', function (e) { if (!window.__isOwner) return; refreshCommandLog(); });
+        es.addEventListener('commands', function (e) { if (!window.__isOwner) return; renderCommandLog(JSON.parse(e.data)); });
         es.addEventListener('signup', function (e) {
           if (!window.__isOwner) return;
           const d = JSON.parse(e.data);
@@ -1305,6 +1335,21 @@ $('#btnPermEveryone').addEventListener('click', function () {
     });
     $('#simInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#btnSimSend').click(); });
     $('#btnSimClear').addEventListener('click', simChatInit);
+
+    const btnRealRun = $('#btnRealRun');
+    if (btnRealRun) btnRealRun.addEventListener('click', async function () {
+      const text = ($('#realCmdText').value || '').trim();
+      const username = ($('#realCmdUser').value || '').trim() || 'AmjedKd';
+      if (!text) { toast('اكتب أمرًا أولاً', true); return; }
+      try {
+        await api('/api/exec', { method: 'POST', body: { action: 'run', text, username } });
+        $('#realCmdText').value = '';
+        toast('تم إرسال الأمر للبوت الحقيقي ✅');
+        refreshCommandLog();
+      } catch (e) { toast(e.message, true); }
+    });
+    const btnRealRefresh = $('#btnRealRefresh');
+    if (btnRealRefresh) btnRealRefresh.addEventListener('click', refreshCommandLog);
 
     // التصدير
     $('#btnDownloadBot').addEventListener('click', function () {

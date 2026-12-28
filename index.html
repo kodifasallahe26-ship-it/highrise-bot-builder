@@ -532,6 +532,30 @@
 
     <!-- ---------- تبويب: المحاكي ---------- -->
     <section class="tab-panel" id="tab-simulator">
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-head"><h2>🎮 التحكم الحقيقي بالبوت (ينفّذ في اللعبة)</h2><span class="badge badge-green">مباشر</span></div>
+        <p class="section-desc">هذه اللوحة ترسل أوامر حقيقية للبوت المتصل. <strong>المحاكي أدناه للعرض فقط</strong> ولا ينفّذ داخل Highrise.</p>
+        <div class="form-grid">
+          <label class="field"><span>تنفيذ أمر كنص (كما يكتبه اللاعب)</span><input type="text" id="realCmdText" placeholder="مثال: 1 / فوق / ط3 / اوامر / توقف" /></label>
+          <label class="field"><span>اسم اللاعب (للاختبار)</span><input type="text" id="realCmdUser" placeholder="AmjedKd" /></label>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="btnRealRun">▶ تنفيذ الأمر الآن</button>
+          <button class="btn btn-soft" id="btnRealRefresh">تحديث سجل التنفيذ</button>
+        </div>
+        <div class="hint-box">ملاحظة: تنفيذ أمر من هنا يمر بنفس منطق البوت الحقيقي (صلاحيات/كولداون/رد). أوامر “ضع انتقال هنا” تحتاج موقع اللاعب الحقيقي داخل الروم.</div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-head"><h2>📜 سجل الأوامر المنفّذة (الحقيقي)</h2><span class="badge" id="cmdLogCount">0</span></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>الوقت</th><th>اللاعب</th><th>الأمر</th><th>النوع</th><th>النتيجة</th></tr></thead>
+            <tbody id="cmdLogBody"><tr><td colspan="5" class="empty">لا توجد أوامر منفّذة بعد.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="grid-sim">
         <div class="card sim-card">
           <div class="card-head"><h2>🧪 محاكي شات الروم</h2><span class="badge badge-green">تجربة مباشرة</span></div>

@@ -68,6 +68,7 @@ let bot = null;
 let running = false;
 let status = { connected: false, botUserId: null, startedAt: null, error: null };
 const logs = [];
+const commandLog = [];
 const sseClients = new Set();
 
 let tunnelProc = null;
@@ -113,7 +114,7 @@ function saveAccount(user, cfg) {
 }
 
 function getState() {
-  return { running: running, status: status, config: config, owner: currentOwner, tunnel: getTunnelState(), watchdog: watchdogEnabled };
+  return { running: running, status: status, config: config, owner: currentOwner, tunnel: getTunnelState(), watchdog: watchdogEnabled, commandLog: commandLog.slice(-120) };
 }
 
 function getTunnelState() {
@@ -199,13 +200,19 @@ function startBot(owner) {
       if (s.connected) status.error = null;
       broadcast('status', getState(), true);
     },
+    onCommand: function (ev) {
+      const entry = Object.assign({ time: new Date().toLocaleTimeString('ar') }, ev || {});
+      commandLog.push(entry);
+      if (commandLog.length > 300) commandLog.shift();
+      broadcast('command', entry, false);
+    },
     onConfigChange: function (newCfg) {
       try {
         config = newCfg;
         saveAccount(currentOwner || DEFAULT_USER, config);
         pushLog('✅ تم حفظ إعدادات الحساب تلقائيًا من داخل اللعبة', 'info');
         broadcast('status', getState(), true);
-    } catch (e) { pushLog('⚠️ تعذّر حفظ إعدادات اللعبة: ' + e.message, 'error'); }
+      } catch (e) { pushLog('⚠️ تعذّر حفظ إعدادات اللعبة: ' + e.message, 'error'); }
     }
   });
   status = { connected: false, botUserId: null, startedAt: Date.now(), error: null };
@@ -555,6 +562,12 @@ const server = http.createServer(async function (req, res) {
     return;
   }
 
+  if (p === '/api/commands' && req.method === 'GET') {
+    if (!isOwner(user)) { json(res, 403, { ok: false, error: 'للأسف هذه الصفحة للمالك فقط' }); return; }
+    json(res, 200, { ok: true, commands: commandLog.slice(-120) });
+    return;
+  }
+
   if (p === '/api/logs' && req.method === 'GET') {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -564,6 +577,7 @@ const server = http.createServer(async function (req, res) {
     logs.slice(-50).forEach(function (e) { if (!e.ownerOnly || isOwner(user)) res.write('event: log\ndata: ' + JSON.stringify(e) + '\n\n'); });
     res.write('event: status\ndata: ' + JSON.stringify(isOwner(user) ? getState() : { running: false, status: { connected: false }, tunnel: getTunnelState() }) + '\n\n');
     res.write('event: tunnel\ndata: ' + JSON.stringify(isOwner(user) ? getTunnelState() : { active: false }) + '\n\n');
+    if (isOwner(user)) res.write('event: commands\ndata: ' + JSON.stringify(commandLog.slice(-80)) + '\n\n');
     res._hrUser = user;
     sseClients.add(res);
     const hb = setInterval(function () { try { res.write(': ping\n\n'); } catch (e) {} }, 20000);
@@ -587,7 +601,7 @@ const server = http.createServer(async function (req, res) {
   if (p.startsWith('/api/') && req.method === 'POST') {
     try {
       const body = await readBody(req);
-      const ownerOnly = ['/api/start','/api/stop','/api/broadcast','/api/tunnel/start','/api/watchdog','/api/autodeploy'];
+      const ownerOnly = ['/api/start','/api/stop','/api/broadcast','/api/tunnel/start','/api/watchdog','/api/autodeploy','/api/exec'];
       if (ownerOnly.indexOf(p) !== -1 && !isOwner(user)) {
         json(res, 403, { ok: false, error: 'هذا الإجراء للمالك فقط' }); return;
       }
@@ -621,7 +635,33 @@ const server = http.createServer(async function (req, res) {
         if (!text) { json(res, 400, { ok: false, error: 'اكتب رسالة أولاً' }); return; }
         if (!bot || !status.connected) { json(res, 400, { ok: false, error: 'البوت غير متصل بالروم' }); return; }
         bot.sendChat(text.slice(0, 250), body.targetUserId || null);
-        pushLog('📢 ' + (body.targetUserId ? 'همس للططاب: ' : 'رسالة للروم: ') + text.slice(0, 120));
+        const entry = { time: new Date().toLocaleTimeString('ar'), type: 'manual_chat', user: 'المالك', text: text.slice(0, 120), ok: true };
+        commandLog.push(entry); if (commandLog.length > 300) commandLog.shift(); broadcast('command', entry, false);
+        pushLog('📢 ' + (body.targetUserId ? 'همس للاعب: ' : 'رسالة للروم: ') + text.slice(0, 120));
+      }
+      else if (p === '/api/exec') {
+        if (!bot || !status.connected) { json(res, 400, { ok: false, error: 'البوت غير متصل بالروم' }); return; }
+        const action = String(body.action || '');
+        if (action === 'chat') {
+          const text = String(body.text || '').trim(); if (!text) { json(res, 400, { ok:false, error:'اكتب رسالة' }); return; }
+          bot.sendChat(text.slice(0,250), body.targetUserId || null);
+        } else if (action === 'emote') {
+          const emoteId = String(body.emoteId || '').trim(); const target = String(body.targetUserId || '').trim();
+          if (!emoteId) { json(res, 400, { ok:false, error:'اختر رقصة/إيموت' }); return; }
+          bot.playEmote(emoteId, target || (bot.state && bot.state.botUserId) || null);
+        } else if (action === 'teleport') {
+          const target = String(body.targetUserId || '').trim();
+          if (!target) { json(res, 400, { ok:false, error:'اختر لاعباً' }); return; }
+          bot.teleport(target, { x: body.x, y: body.y, z: body.z, facing: body.facing || 'FrontRight' });
+        } else if (action === 'run') {
+          const text = String(body.text || '').trim(); if (!text) { json(res, 400, { ok:false, error:'اكتب الأمر' }); return; }
+          if (typeof bot.runCommandText === 'function') bot.runCommandText(text, body.username || currentOwner || DEFAULT_USER);
+          else { json(res, 400, { ok:false, error:'هذه الميزة تحتاج إعادة تشغيل البوت بعد التحديث' }); return; }
+        } else {
+          json(res, 400, { ok:false, error:'إجراء غير معروف' }); return;
+        }
+        const entry = { time: new Date().toLocaleTimeString('ar'), type: 'manual_' + action, user: 'المالك', text: String(body.text || body.emoteId || action).slice(0,120), ok: true };
+        commandLog.push(entry); if (commandLog.length > 300) commandLog.shift(); broadcast('command', entry, false);
       }
       else if (p === '/api/tunnel/start') { await startTunnel(); }
       else if (p === '/api/watchdog') {

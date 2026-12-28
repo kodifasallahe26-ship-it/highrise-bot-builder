@@ -70,6 +70,11 @@
       if (typeof config.onLog === 'function') config.onLog(text, 'info');
       if (!config.noConsole) console.log('[Highrise Bot ' + new Date().toLocaleTimeString('ar') + ']', text);
     }
+    function emitCommand(ev) {
+      if (typeof config.onCommand === 'function') {
+        try { config.onCommand(ev); } catch (e) {}
+      }
+    }
 
     function notifyStatus() {
       if (typeof config.onStatus === 'function') {
@@ -544,6 +549,7 @@
       cooldowns.set(user.id, now);
 
       log('أمر من', user.username + ':', text, '→', cmd.kind);
+      emitCommand({ user: user.username || user.id, userId: user.id, text: text, kind: cmd.kind, name: (cmd.ref && (cmd.ref.name || cmd.ref.emoteId)) || cmd.id, ok: true });
 
       try {
         if (cmd.kind === 'dance') {
@@ -737,6 +743,13 @@
       teleport: teleport,
       getRoomUsers: getRoomUsers,
       refreshPositions: refreshPositions,
+      runCommandText: function (text, username) {
+        const name = String(username || botCfg.ownerUsername || 'Owner');
+        // try to find real user in positions by username
+        let id = 'owner_panel';
+        for (const [uid] of positions.entries()) { /* no username map */ }
+        handleChat({ id: id, username: name }, String(text || ''), false);
+      },
       state: {
         get botUserId() { return botUserId; },
         get positions() { return positions; },
