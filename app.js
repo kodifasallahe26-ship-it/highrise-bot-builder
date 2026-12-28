@@ -659,7 +659,7 @@
   /* ============ المحاكي ============ */
   /* ============ طلبات الحسابات + VIP + المشرفين ============ */
   async function refreshRequests() {
-    if (!IS_SERVER) return;
+    if (!IS_SERVER || !window.__isOwner) return;
     try {
       const data = await api('/api/admin/requests');
       if (!data.ok) return;

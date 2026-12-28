@@ -294,7 +294,7 @@ function launchTunnel() {
       if (m && !tunnelUrl) {
         tunnelUrl = m[0];
         pushLog('🌐 الرابط العام جاهز: ' + tunnelUrl, 'info');
-        broadcast('tunnel', getTunnelState());
+        broadcast('tunnel', getTunnelState(), true);
         if (!settled) { settled = true; resolve({ ok: true, url: tunnelUrl }); }
       }
     }
@@ -307,7 +307,7 @@ function launchTunnel() {
     tunnelProc.on('close', function () {
       tunnelProc = null;
       tunnelUrl = null;
-      broadcast('tunnel', getTunnelState());
+      broadcast('tunnel', getTunnelState(), true);
       if (!settled) { settled = true; resolve({ ok: false, error: 'انتهى النفق فجأة' }); }
       else if (autoTunnel) {
         tunnelRestarts += 1;
@@ -324,7 +324,7 @@ function launchTunnel() {
 /* ============ التشغيل شبه الدائم (خطوات آلية + تقرير) ============ */
 function deployEvent(step, total, title, statusText, detail) {
   const ev = { step: step, total: total, title: title, status: statusText, detail: detail || '' };
-  broadcast('deploy', ev);
+  broadcast('deploy', ev, true);
   pushLog('[' + step + '/' + total + '] ' + title + ' — ' + statusText + (detail ? ': ' + detail : ''));
 }
 
@@ -450,7 +450,7 @@ const server = http.createServer(async function (req, res) {
       } else {
         const pending = (usersDb.pending || []).find(function (u) { return u.username === username; });
         if (pending) json(res, 403, { ok: false, error: 'طلبك قيد المراجعة بانتظار موافقة المالك' });
-        else json(res, 401, { ok: false, error: 'الاسم أو كلمة السر غير صحيحة (أو الحساب غير موافَ0642 عليه بعد)' });
+        else json(res, 401, { ok: false, error: 'الاسم أو كلمة السر غير صحيحة (أو الحساب غير مُفعّل بعد)' });
       }
     } catch (e) { json(res, 400, { ok: false, error: e.message }); }
     return;
@@ -470,7 +470,7 @@ const server = http.createServer(async function (req, res) {
       const salt = crypto.randomBytes(16).toString('hex');
       usersDb.pending.push({ username: username, salt: salt, hash: hashPass(pass, salt), createdAt: Date.now() });
       saveUsers(usersDb);
-      pushLog('🆕 طلب حساب جديد بانتظار الموافقة: ' + username, 'info');
+      pushLog('🆕 طلب حساب جديد بانتظار الموافقة: ' + username, 'info', true);
       broadcast('signup', { username: username, pending: usersDb.pending.length }, true);
       broadcast('status', getState(), true);
       json(res, 200, { ok: true, pending: true, message: 'تم إرسال طلبك للمالك. لن تستطيع الدخول إلا بعد الموافقة.' });
@@ -518,7 +518,7 @@ const server = http.createServer(async function (req, res) {
     usersDb.users = usersDb.users || {};
     usersDb.users[name] = { salt: rec.salt, hash: rec.hash, approved: true, createdAt: rec.createdAt, approvedAt: Date.now() };
     saveUsers(usersDb);
-    pushLog('✅ تمت الموافقة على حساب: ' + name, 'info');
+    pushLog('✅ تمت الموافقة على حساب: ' + name, 'info', true);
     json(res, 200, { ok: true, pending: usersDb.pending.map(function(u){return {username:u.username,createdAt:u.createdAt};}), approved: Object.keys(usersDb.users).filter(function(k){return usersDb.users[k].approved;}) });
     return;
   }
@@ -528,7 +528,7 @@ const server = http.createServer(async function (req, res) {
     const name = String(body.username || '').trim();
     usersDb.pending = (usersDb.pending || []).filter(function (u) { return u.username !== name; });
     saveUsers(usersDb);
-    pushLog('❌ تم رفض طلب الحساب: ' + name, 'info');
+    pushLog('❌ تم رفض طلب الحساب: ' + name, 'info', true);
     json(res, 200, { ok: true, pending: usersDb.pending.map(function(u){return {username:u.username,createdAt:u.createdAt};}), approved: Object.keys(usersDb.users || {}).filter(function(k){return usersDb.users[k].approved;}) });
     return;
   }
@@ -537,7 +537,7 @@ const server = http.createServer(async function (req, res) {
     const body = await readBody(req);
     const name = String(body.username || '').trim();
     if (usersDb.users && usersDb.users[name]) { delete usersDb.users[name]; saveUsers(usersDb); }
-    pushLog('🗑️ تم حذف حساب: ' + name, 'info');
+    pushLog('🗑️ تم حذف حساب: ' + name, 'info', true);
     json(res, 200, { ok: true, pending: (usersDb.pending||[]).map(function(u){return {username:u.username,createdAt:u.createdAt};}), approved: Object.keys(usersDb.users || {}).filter(function(k){return usersDb.users[k].approved;}) });
     return;
   }
@@ -550,7 +550,7 @@ const server = http.createServer(async function (req, res) {
 
   if (p === '/api/state' && req.method === 'GET') {
     if (currentOwner !== user) { currentOwner = user; config = loadAccount(user); }
-    json(res, 200, Object.assign({ logs: logs.slice(-80), manualSteps: MANUAL_STEPS }, getState()));
+    json(res, 200, Object.assign({ logs: logs.filter(function (e) { return isOwner(user) || !e.ownerOnly; }).slice(-80), manualSteps: MANUAL_STEPS }, isOwner(user) ? getState() : { running: false, status: { connected: false }, tunnel: getTunnelState() }));
     return;
   }
 
@@ -560,9 +560,9 @@ const server = http.createServer(async function (req, res) {
       'Cache-Control': 'no-cache, no-transform', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no'
     });
     res.write('retry: 2000\n\n');
-    logs.slice(-50).forEach(function (e) { res.write('event: log\ndata: ' + JSON.stringify(e) + '\n\n'); });
+    logs.slice(-50).forEach(function (e) { if (!e.ownerOnly || isOwner(user)) res.write('event: log\ndata: ' + JSON.stringify(e) + '\n\n'); });
     res.write('event: status\ndata: ' + JSON.stringify(isOwner(user) ? getState() : { running: false, status: { connected: false }, tunnel: getTunnelState() }) + '\n\n');
-    res.write('event: tunnel\ndata: ' + JSON.stringify(getTunnelState()) + '\n\n');
+    res.write('event: tunnel\ndata: ' + JSON.stringify(isOwner(user) ? getTunnelState() : { active: false }) + '\n\n');
     res._hrUser = user;
     sseClients.add(res);
     const hb = setInterval(function () { try { res.write(': ping\n\n'); } catch (e) {} }, 20000);
