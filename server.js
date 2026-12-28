@@ -658,8 +658,9 @@ server.listen(PORT, '0.0.0.0', function () {
   console.log('  حساب المالك: ' + DEFAULT_USER);
   console.log('=====================================================\n');
   if (autoTunnel) startTunnel();
-  if (process.env.AUTO_START_BOT !== 'false' &&
-      (fs.existsSync(accountPath(DEFAULT_USER)) || (process.env.HIGHRISE_TOKEN && process.env.HIGHRISE_ROOM))) {
+  const shouldAutoStart = process.env.AUTO_START_BOT === 'true' ||
+    (process.env.AUTO_START_BOT !== 'false' && process.env.RENDER === 'true');
+  if (shouldAutoStart && (fs.existsSync(accountPath(DEFAULT_USER)) || (process.env.HIGHRISE_TOKEN && process.env.HIGHRISE_ROOM))) {
     startBot(DEFAULT_USER);
   }
 });
