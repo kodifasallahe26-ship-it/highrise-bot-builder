@@ -1257,10 +1257,15 @@
     }
 
     function handleChat(user, message, isWhisper) {
-      if (!user || !user.id || user.id === botUserId) return;
-      const isPanel = user.id === 'owner_panel';
-      if (isPanel) user = Object.assign({}, user, { id: botUserId || user.id, _panel: true });
-      if (user.username) userNames.set(user.id, user.username);
+      if (!user || !user.id) return;
+      const isPanel = user.id === 'owner_panel' || user._panel === true;
+      if (!isPanel && user.id === botUserId) return; // من داخل الروم لا نستجيب لكلام البوت نفسه
+      if (isPanel) {
+        // من لوحة التحكم: معرّف البوت هدف صالح للحركات/التفاعلات، ولا نسجّله أبداً في خريطة أسماء اللاعبين
+        user = { id: botUserId || 'owner_panel', username: user.username || botCfg.ownerUsername || 'Owner', _panel: true };
+      } else if (user.username && user.id !== botUserId) {
+        userNames.set(user.id, user.username);
+      }
       if (settings.ignoreWhispers && isWhisper && !isPanel) return;
 
       const rawText = String(message == null ? '' : message);
@@ -1315,8 +1320,13 @@
 
       try {
         if (cmd.kind === 'stop') {
-          stopDanceForUser(user.id);
-          if (!isPanel) sendChat('⏹️ توقفت الرقصة ✅', user.id); // إشعار فوري في شات الروم (وليس همسة مخفية)
+          if (isPanel) {
+            // توقف من اللوحة يوقف جميع حلقات الرقص النشطة فوراً — بلا أي Teleport ولا أي Emote
+            Array.from(danceLoops.keys()).forEach(function (uid) { stopDanceForUser(uid); });
+          } else {
+            stopDanceForUser(user.id);
+            sendChat('⏹️ توقفت الرقصة ✅', user.id); // إشعار فوري في شات الروم
+          }
           return;
         }
 
@@ -1666,16 +1676,17 @@
       getRoomUsers: getRoomUsers,
       refreshPositions: refreshPositions,
       runCommandText: function (text, username, userId) {
-        let name = String(username || botCfg.ownerUsername || 'Owner');
+        const name = String(username || botCfg.ownerUsername || 'Owner');
         let id = String(userId || '');
+        if (id === botUserId || id === 'owner_panel') id = '';
         if (!id) {
           const lowName = normalize(name);
           for (const [uid, uname] of userNames.entries()) {
-            if (normalize(uname) === lowName) { id = uid; break; }
+            if (uid !== botUserId && uid !== 'owner_panel' && uname && normalize(uname) === lowName) { id = uid; break; }
           }
         }
-        if (!id) id = 'owner_panel';
-        handleChat({ id: id, username: name }, String(text || ''), false);
+        // تنفيذ من لوحة التحكم: يحمل _panel ليعمل دائماً بلا تلويث لخريطة الأسماء ولا تعارض مع معرّف البوت
+        handleChat({ id: id || 'owner_panel', username: name, _panel: true }, String(text || ''), false);
       },
       state: {
         get botUserId() { return botUserId; },
