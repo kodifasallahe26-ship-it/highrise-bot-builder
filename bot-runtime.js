@@ -315,23 +315,32 @@
       return null;
     }
 
-    function helpText() {
-      const lines = [String(botCfg.helpTitle || 'أوامر البوت 🎮')];
+    function roleOf(user) {
+      if (isOwnerUser(user)) return 'owner';
+      if (isBotAdmin(user)) return 'admin';
+      if (isVipUser(user)) return 'vip';
+      return 'member';
+    }
+    function roleLabel(role) {
+      return role === 'owner' ? '👑 المالك' : role === 'admin' ? '🛡️ مشرف' : role === 'vip' ? '⭐ VIP' : '👤 لاعب';
+    }
+
+    function helpText(user) {
+      const role = roleOf(user);
+      const lines = [String(botCfg.helpTitle || 'أوامر البوت 🎮') + ' — رتبتك: ' + roleLabel(role)];
+      lines.push('⏹️ توقف / 0 : إيقاف الرقصة');
       const moveWords = (wordList(moveCfg.upWords || ['فوق']).concat(wordList(moveCfg.downWords || ['تحت']))).join(' / ');
-      if (moveCfg.enabled !== false) lines.push('↕ ' + moveWords + ' : تحريكك لأعلى ولأسفل');
-      dances.forEach(function (d) {
-        if (d.enabled === false) return;
-        lines.push('💃 ' + wordList(d.words).join(' / ') + ' : ' + (d.name || d.emoteId));
-      });
-      destinations.forEach(function (d) {
-        if (d.enabled === false) return;
-        lines.push('📍 ' + wordList(d.words).join(' / ') + ' : ' + (d.name || 'انتقال'));
-      });
-      customCommands.forEach(function (c) {
-        if (c.enabled === false || !c.name) return;
-        lines.push('✨ ' + wordList(c.words).join(' / ') + ' : ' + c.name);
-      });
-      return lines.join('\n').slice(0, 250);
+      if (moveCfg.enabled !== false) lines.push('↕ ' + moveWords);
+      const pubDests = destinations.filter(function (d) { return d.enabled !== false && (d.access || 'public') !== 'vip'; });
+      const vipDests = destinations.filter(function (d) { return d.enabled !== false && (d.access || 'public') === 'vip'; });
+      if (pubDests.length) lines.push('📍 عام: ' + pubDests.map(function(d){ return wordList(d.words)[0] || d.name; }).join('، '));
+      if (vipDests.length && (role === 'vip' || role === 'admin' || role === 'owner')) lines.push('⭐ VIP: ' + vipDests.map(function(d){ return wordList(d.words)[0] || d.name; }).join('، '));
+      lines.push('💃 الرقصات: اكتب رقم (1-' + dances.filter(function(d){return d.enabled!==false;}).length + ') أو "رقصة <رقم>"');
+      if (role === 'admin' || role === 'owner') {
+        lines.push('🛠️ إدارة: ضع انتقال <اسم> هنا | اضف vip <اسم> | ازل vip <اسم> | قائمة vip | حذف انتقال <اسم> | قائمة الانتقالات');
+      }
+      if (role === 'owner') lines.push('👑 مالك: اضف مشرف <اسم> | ازل مشرف <اسم> | قائمة المشرفين');
+      return lines.join('\n').slice(0, 480);
     }
 
     function allowedUser(user, cmd) {
@@ -508,12 +517,19 @@
       }
 
       const helpWords = wordList(settings.helpWords || ['مساعدة', 'help', 'أوامر']);
+      const stopWords = wordList(settings.stopWords || ['توقف', 'stop', '0', 'وقف', 'ايقاف', 'إيقاف']);
       const prefix = String(settings.prefix || '');
       let check = normalize(text);
       if (prefix && check.indexOf(normalize(prefix)) === 0) check = normalize(text.slice(prefix.length));
       if (helpWords.indexOf(check) !== -1) {
         if (!allowedUser(user, { id: 'help', access: 'public' })) return;
-        reply(helpText(), user, true);
+        reply(helpText(user), user, true);
+        return;
+      }
+      if (stopWords.indexOf(check) !== -1) {
+        send({ _type: 'CancelEmoteRequest', target_user_id: user.id });
+        send({ _type: 'StopEmoteRequest', target_user_id: user.id });
+        reply('⏹️ تم إيقاف الرقصة', user, true);
         return;
       }
 
@@ -531,7 +547,7 @@
 
       try {
         if (cmd.kind === 'dance') {
-          playEmote(cmd.ref.emoteId, user.id);
+          const rid = playEmote(cmd.ref.emoteId, user.id);
           if (cmd.ref.reply) reply(cmd.ref.reply, user, cmd.sensitive);
           return;
         }
@@ -543,10 +559,11 @@
             z: validCoord(cmd.ref.z),
             facing: cleanFacing(cmd.ref.facing)
           };
+          log('تنفيذ انتقال:', cmd.ref.name, '→', JSON.stringify(dest));
           teleport(user.id, dest);
           positions.set(user.id, dest);
           if (moveCfg.teleportEmoteId) playEmote(moveCfg.teleportEmoteId, user.id);
-          reply(cmd.ref.reply, user, cmd.sensitive);
+          reply(cmd.ref.reply || ('✅ تم نقلك إلى ' + (cmd.ref.name || 'المكان')), user, cmd.sensitive);
           return;
         }
 
@@ -621,6 +638,7 @@
           break;
         case 'Error':
           log('رسالة خطأ من Highrise:', data.message || data.error || JSON.stringify(data));
+          // أخطاء مثل "Emote is not free..." لا تستدعي إعادة اتصال
           if (data.do_not_reconnect || data.fatal) {
             stopped = true;
             cleanup();
