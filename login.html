@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>تسجيل الدخول | صانع بوت Highrise</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    body { display: grid; place-items: center; min-height: 100vh; }
+    .login-box {
+      width: min(460px, 94vw); background: linear-gradient(160deg, #1d1532, #140e24);
+      border: 1px solid var(--border); border-radius: 22px; padding: 30px 28px;
+      box-shadow: 0 24px 70px rgba(0,0,0,.5); text-align: center;
+    }
+    .login-icon {
+      width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 18px;
+      background: linear-gradient(135deg, var(--pink), var(--violet));
+      display: grid; place-items: center; font-size: 30px;
+      box-shadow: 0 8px 28px rgba(255,79,163,.4);
+    }
+    .login-box h1 { margin: 0 0 4px; font-size: 22px; }
+    .login-box p { color: var(--muted); margin: 0 0 18px; font-size: 13px; }
+    .login-box .form-row { text-align: right; }
+    .login-box input { padding: 11px 13px; }
+    .login-box .btn { width: 100%; padding: 12px; margin-top: 8px; font-size: 15px; }
+    .login-err { color: #ff8fa0; font-size: 12.5px; margin-top: 12px; min-height: 18px; }
+    .login-ok { color: #7dffbf; font-size: 12.5px; margin-top: 12px; min-height: 18px; }
+    .login-foot { margin-top: 16px; font-size: 11.5px; color: var(--muted); line-height: 1.8; }
+    .remember-row { display:flex; align-items:center; gap:8px; justify-content:flex-start; margin-top:10px; font-size:12.5px; color:#d9c7ff; cursor:pointer; }
+    .remember-row input { width:16px; height:16px; accent-color: var(--pink); cursor:pointer; }
+    .tabs { display:flex; gap:8px; margin-bottom:16px; }
+    .tab { flex:1; padding:10px; border-radius:10px; border:1px solid var(--border); background:rgba(255,255,255,.03); color:var(--muted); cursor:pointer; font:inherit; font-weight:700; }
+    .tab.active { background:rgba(155,107,255,.18); color:#fff; border-color:rgba(155,107,255,.45); }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <div class="login-box">
+    <div class="login-icon">🎮</div>
+    <h1>صانع بوت Highrise</h1>
+    <p>سجّل الدخول أو اطلب إنشاء حساب (يُفعّل بعد موافقة المالك)</p>
+
+    <div class="tabs">
+      <button class="tab active" id="tabLogin" type="button">تسجيل الدخول</button>
+      <button class="tab" id="tabSignup" type="button">طلب حساب جديد</button>
+    </div>
+
+    <form id="loginForm">
+      <div class="form-row">
+        <label>اسم المستخدم</label>
+        <input type="text" id="loginUser" placeholder="اكتب اسمك هنا" autocomplete="username" required />
+      </div>
+      <div class="form-row">
+        <label>كلمة السر</label>
+        <input type="password" id="loginPass" placeholder="••••••••" autocomplete="current-password" required />
+      </div>
+      <label class="remember-row"><input type="checkbox" id="chkRemember" checked /> تذكّرني على هذا الجهاز (دخول دائم)</label>
+      <button class="btn btn-primary" type="submit">🔐 تسجيل الدخول</button>
+      <div class="login-err" id="loginErr"></div>
+    </form>
+
+    <form id="signupForm" class="hidden">
+      <div class="form-row">
+        <label>اسم المستخدم المطلوب</label>
+        <input type="text" id="suUser" placeholder="اسمك" autocomplete="username" required />
+      </div>
+      <div class="form-row">
+        <label>كلمة السر</label>
+        <input type="password" id="suPass" placeholder="اختر كلمة سر" autocomplete="new-password" required />
+      </div>
+      <button class="btn btn-soft" type="submit">📨 إرسال طلب الموافقة للمالك</button>
+      <div class="login-ok" id="suOk"></div>
+      <div class="login-err" id="suErr"></div>
+    </form>
+
+    <div class="login-foot">🔒 لا يتم تفعيل أي حساب جديد إلا بعد موافقة المالك من لوحة التحكم.<br>🌐 الموقع يعمل من أي جهاز (هاتف/كمبيوتر/ماك) عبر الرابط.</div>
+  </div>
+<script>
+const tabLogin = document.querySelector('#tabLogin');
+const tabSignup = document.querySelector('#tabSignup');
+const loginForm = document.querySelector('#loginForm');
+const signupForm = document.querySelector('#signupForm');
+function show(which){
+  const isLogin = which === 'login';
+  tabLogin.classList.toggle('active', isLogin);
+  tabSignup.classList.toggle('active', !isLogin);
+  loginForm.classList.toggle('hidden', !isLogin);
+  signupForm.classList.toggle('hidden', isLogin);
+}
+tabLogin.addEventListener('click', () => show('login'));
+tabSignup.addEventListener('click', () => show('signup'));
+
+loginForm.addEventListener('submit', async function (e) {
+  e.preventDefault();
+  const err = document.querySelector('#loginErr');
+  const btn = this.querySelector('button');
+  err.textContent = '';
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: document.querySelector('#loginUser').value.trim(), password: document.querySelector('#loginPass').value, remember: document.querySelector('#chkRemember').checked })
+    });
+    const data = await res.json();
+    if (data.ok) window.location.href = '/';
+    else err.textContent = data.error || 'تعذّر تسجيل الدخول';
+  } catch (ex) { err.textContent = 'تعذّر الاتصال بالخادم'; }
+  finally { btn.disabled = false; }
+});
+
+signupForm.addEventListener('submit', async function (e) {
+  e.preventDefault();
+  const ok = document.querySelector('#suOk');
+  const err = document.querySelector('#suErr');
+  const btn = this.querySelector('button');
+  ok.textContent = ''; err.textContent = '';
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/signup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: document.querySelector('#suUser').value.trim(), password: document.querySelector('#suPass').value })
+    });
+    const data = await res.json();
+    if (data.ok) ok.textContent = data.message || 'تم إرسال الطلب للمالك.';
+    else err.textContent = data.error || 'تعذّر إرسال الطلب';
+  } catch (ex) { err.textContent = 'تعذّر الاتصال بالخادم'; }
+  finally { btn.disabled = false; }
+});
+</script>
+</body>
+</html>

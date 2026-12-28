@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>صانع بوت Highrise | لوحة تحكم رومك</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="app">
+  <!-- ============ الشريط الجانبي ============ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">🎮</div>
+      <div>
+        <div class="brand-title">Highrise Bot Builder</div>
+        <div class="brand-sub">اصنع بوت رومك بلا كود</div>
+      </div>
+    </div>
+
+    <div class="bot-chip" id="sidebarBotChip">
+      <span class="dot"></span>
+      <div>
+        <strong id="sidebarBotName">بوت الروم</strong>
+        <small id="sidebarRoomLabel">بدون Room ID</small>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-tab="general"><span>⚙️</span> الإعدادات العامة</button>
+      <button class="nav-item" data-tab="dances"><span>💃</span> أزرار الرقصات <em id="navDanceCount">0</em></button>
+      <button class="nav-item" data-tab="teleport"><span>📍</span> الانتقال والإحداثيات <em id="navDestCount">0</em></button>
+      <button class="nav-item" data-tab="players"><span>👥</span> اللاعبون في الروم</button>
+      <button class="nav-item" data-tab="permissions"><span>🔐</span> صلاحيات الأوامر</button>
+      <button class="nav-item" data-tab="custom"><span>✨</span> أوامر إضافية <em id="navCustomCount">0</em></button>
+      <button class="nav-item" data-tab="broadcast"><span>📢</span> إرسال رسالة للروم</button>
+      <button class="nav-item" data-tab="autodeploy"><span>🌐</span> التشغيل شبه الدائم</button>
+      <button class="nav-item" data-tab="simulator"><span>🧪</span> محاكي الاختبار</button>
+      <button class="nav-item" data-tab="export"><span>📦</span> تصدير وتشغيل البوت</button>
+    </nav>
+
+    <div class="sidebar-stats">
+      <div class="stat"><b id="statCommands">0</b><span>أمر جاهز</span></div>
+      <div class="stat"><b id="statDances">0</b><span>رقصة</span></div>
+      <div class="stat"><b id="statDest">0</b><span>وجهة</span></div>
+    </div>
+
+    <div class="sidebar-foot">
+      <a href="https://highrise.game/ar" target="_blank" rel="noopener">Highrise.game ↗</a>
+      <a href="https://create.highrise.game" target="_blank" rel="noopener">بوابة إنشاء البوتات ↗</a>
+    </div>
+  </aside>
+
+  <!-- ============ المحتوى الرئيسي ============ -->
+  <main class="main">
+    <div class="pending-banner" id="pendingBanner" hidden>
+      <span id="pendingBannerText">🔔 يوجد طلب تفعيل حساب جديد بانتظار موافقتك</span>
+      <button class="btn btn-primary btn-sm" id="btnOpenRequests">عرض الطلبات</button>
+    </div>
+    <header class="topbar">
+      <div>
+        <h1 id="pageTitle">الإعدادات العامة</h1>
+        <p id="pageSubtitle">كل شيء في البوت قابل للتعديل من هنا، ثم حمّل ملف التشغيل</p>
+      </div>
+      <div class="top-actions">
+        <span class="saved-pill" id="savedPill">✓ محفوظ لحسابك</span>
+        <span class="user-pill" id="userPill">👤 حسابك</span>
+        <button class="btn btn-ghost btn-sm" id="btnLogout">خروج</button>
+        <button class="btn btn-ghost" id="btnQuickSim">🧪 جرّب أمر</button>
+        <button class="btn btn-primary" id="btnQuickExport">📦 تصدير</button>
+      </div>
+    </header>
+
+    <!-- ============ شريط التشغيل المباشر من الموقع ============ -->
+    <section class="live-bar" id="liveBar">
+      <div class="live-row">
+        <div class="live-info">
+          <span class="live-dot" id="liveDot"></span>
+          <div>
+            <strong id="liveStatus">البوت غير مشغّل</strong>
+            <small id="liveHint">أدخل API Token و Room ID من الإعدادات العامة ثم اضغط تشغيل — كل تعديل يُطبّق لحظياً</small>
+          </div>
+        </div>
+        <div class="live-actions">
+          <a class="btn btn-ghost btn-sm" id="publicUrlLink" href="#" target="_blank" rel="noopener" hidden>🌐 الرابط العام</a>
+          <button class="btn btn-primary btn-lg" id="btnLiveToggle">▶ تشغيل البوت الآن</button>
+          <button class="btn btn-soft" id="btnQuickAuto">⚡ تشغيل شبه دائم</button>
+          <button class="btn btn-ghost" id="btnToggleLogs">📄 سجل البوت</button>
+        </div>
+      </div>
+      <div class="live-log" id="liveLogBox" hidden></div>
+    </section>
+
+    <!-- ---------- تبويب: الإعدادات العامة ---------- -->
+    <section class="tab-panel active" id="tab-general">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>🤖 هوية البوت والاتصال</h2><span class="badge">ضروري</span></div>
+          <div class="form-row">
+            <label>اسم البوت (للعرض في اللوحة)</label>
+            <input type="text" data-bind="bot.name" placeholder="مثال: بوت رومي" />
+          </div>
+          <div class="form-row">
+            <label>API Token <small>من بوابة Create → Bots → API Keys</small></label>
+            <div class="input-with-btn">
+              <input type="password" data-bind="bot.token" id="tokenInput" placeholder="الصق توكن البوت هنا" autocomplete="off" />
+              <button type="button" class="mini-btn" id="btnToggleToken">👁</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label>Room ID <small>معرّف الروم الذي سيعمل فيه البوت</small></label>
+            <input type="text" data-bind="bot.roomId" placeholder="مثال: 60f2a8..." dir="ltr" />
+          </div>
+          <div class="hint-box">
+            💡 لا تشارك التوكن مع أحد. يمكنك تركه فارغاً وتمريره عبر متغيري البيئة
+            <code>HIGHRISE_TOKEN</code> و <code>HIGHRISE_ROOM</code> عند التشغيل.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>🛠️ سلوك الأوامر</h2></div>
+          <div class="form-row">
+            <label>بادئة الأوامر <small>اتركها فارغة ليشتغل «فوق» و«1» مباشرة، أو ضع ! ليصبح !فوق</small></label>
+            <input type="text" data-bind="settings.prefix" placeholder="فارغ أو !" dir="ltr" />
+          </div>
+          <div class="form-row">
+            <label>طريقة الرد على اللاعب</label>
+            <select data-bind="settings.replyMode">
+              <option value="smart">تلقائي ذكي ✨ (الحساسة همس · العامة شات)</option>
+              <option value="whisper">همس للاعب دائماً 🤫</option>
+              <option value="chat">في شات الروم دائماً 💬</option>
+              <option value="off">بدون رد (أوامر صامتة) 🔇</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>زمن الانتظار بين أمر وآخر لكل لاعب (مللي ثانية)</label>
+            <input type="number" min="0" max="10000" step="100" data-bind="settings.cooldownMs" />
+          </div>
+          <div class="form-row">
+            <label>نظام صلاحيات الأوامر</label>
+            <select data-bind="settings.permissionsMode">
+              <option value="everyone">الجميع 👥</option>
+              <option value="byUser">حسب المستخدم والأوامر المحددة 🔐</option>
+            </select>
+          </div>
+          <div class="toggle-row">
+            <div><strong>مالك الروم وصاحب الحساب دائماً له الصلاحية</strong><small>حتى لو قيّدت الأوامر على users آخرين</small></div>
+            <label class="switch"><input type="checkbox" data-bind="settings.ownerAlwaysAllowed" /><span></span></label>
+          </div>
+          <div class="toggle-row">
+            <div><strong>إعادة تشغيل البوت تلقائياً عند الانقطاع</strong><small>ضمن المراقبة الدائمة في الخادم</small></div>
+            <label class="switch"><input type="checkbox" data-bind="settings.autoRestart" /><span></span></label>
+          </div>
+          <div class="form-row">
+            <label>قائمة أسماء كاملة الصلاحية <small>اختياري (افصل بفاصلة)</small></label>
+            <input type="text" data-bind="settings.allowedUsers" placeholder="اسم1، اسم2" />
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>💬 الرسائل والترحيب</h2></div>
+          <div class="toggle-row">
+            <div><strong>رسالة ترحيب عند دخول لاعب</strong><small>تُهمس للاعب الجديد فور دخوله الروم</small></div>
+            <label class="switch"><input type="checkbox" data-bind="settings.welcomeOnJoin" /><span></span></label>
+          </div>
+          <div class="form-row">
+            <label>نص الترحيب</label>
+            <textarea rows="2" data-bind="bot.welcomeMessage"></textarea>
+          </div>
+          <div class="form-row">
+            <label>عنوان قائمة المساعدة</label>
+            <input type="text" data-bind="bot.helpTitle" />
+          </div>
+          <div class="form-row">
+            <label>كلمات عرض المساعدة <small>افصل بفاصلة</small></label>
+            <input type="text" data-bind="settings.helpWords" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>⌨️ كلمات البادئة الذكية</h2></div>
+          <div class="form-row">
+            <label>قبل اسم الرقصة <small>مثال: «رقصة 1» أو «1» مباشرة</small></label>
+            <input type="text" data-bind="settings.danceAliases" />
+          </div>
+          <div class="form-row">
+            <label>قبل كلمة الانتقال <small>مثال: «انتقل ط2» أو «ط2» مباشرة</small></label>
+            <input type="text" data-bind="settings.teleportAliases" />
+          </div>
+          <div class="toggle-row">
+            <div><strong>تجاهل الهمس</strong><small>عدم تنفيذ الأوامر المرسلة همساً</small></div>
+            <label class="switch"><input type="checkbox" data-bind="settings.ignoreWhispers" /><span></span></label>
+          </div>
+          <div class="toggle-row">
+            <div><strong>سجل كل الحزم (Debug)</strong><small>لعرض أوامر WebSocket في الكونسول</small></div>
+            <label class="switch"><input type="checkbox" data-bind="settings.logPayloads" /><span></span></label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: أزرار الرقصات ---------- -->
+    <section class="tab-panel" id="tab-dances">
+      <div class="card">
+        <div class="card-head">
+          <h2>💃 أزرار الرقصات</h2>
+          <div class="head-actions">
+            <button class="btn btn-soft" id="btnAutoDances">⚡ تعبئة 1–10</button>
+            <button class="btn btn-soft" id="btnImport150">🎭 استيراد 150+ رقصة مختلفة</button>
+            <button class="btn btn-primary" id="btnAddDanceOpen">+ إضافة زر رقصة</button>
+          </div>
+        </div>
+        <p class="section-desc">اكتب الكلمة أو الرقم الذي سيقوله اللاعب في الشات (مثل <code>1</code> أو <code>ماكارينا</code>)، واختر الرقصة المقابلة من كتالوج <strong id="catalogCountTop">371</strong> حركة فريدة في Highrise. اضغط أي زر لتجربته.</p>
+        <div class="form-row" style="max-width:340px"><input type="text" id="danceGridSearch" placeholder="🔎 ابحث في أزرارك (رقم، كلمة، اسم رقصة)..." /></div>
+        <div class="button-grid" id="danceGrid"></div>
+      </div>
+
+      <div class="card" id="danceEditorCard" hidden>
+        <div class="card-head"><h2 id="danceEditorTitle">إضافة زر رقصة</h2><button class="btn btn-ghost" id="btnCancelDance">إلغاء ✕</button></div>
+        <div class="form-grid-3">
+          <div class="form-row">
+            <label>الكلمة / الرقم في الشات *</label>
+            <input type="text" id="danceWords" placeholder="1، ماكارينا" />
+            <small class="field-help">يمكنك كتابة أكثر من كلمة بفاصلة</small>
+          </div>
+          <div class="form-row">
+            <label>اسم الزر (للعرض)</label>
+            <input type="text" id="danceName" placeholder="Macarena" />
+          </div>
+          <div class="form-row">
+            <label>معرف الرقصة (Emote ID) *</label>
+            <input type="text" id="danceEmoteId" placeholder="dance-macarena" dir="ltr" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label>رد بعد الرقصة <small>اختياري، اتركه فارغاً للتنفيذ الصامت</small></label>
+          <input type="text" id="danceReply" placeholder="مثال: رقصة حلووووة 💃" />
+        </div>
+        <div class="toggle-row">
+          <div><strong>أمر حساس (الرد يصير همساً)</strong><small>عند اختيار «تلقائي ذكي»: الحساس يُهمس والعام يُرسل في شات الروم</small></div>
+          <label class="switch"><input type="checkbox" id="danceSensitive" /><span></span></label>
+        </div>
+        <div class="emote-picker">
+          <label>🔎 اختر من كتالوج رقصات وحركات Highrise (<span id="emoteCount">0</span>)</label>
+          <input type="text" id="emoteSearch" placeholder="ابحث بالاسم أو المعرف: macarena، floss، tiktok..." />
+          <select id="emoteSelect" size="6"></select>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="btnSaveDance">حفظ الزر ✓</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: الانتقال والإحداثيات ---------- -->
+    <section class="tab-panel" id="tab-teleport">
+      <div class="card">
+        <div class="card-head"><h2>↕️ أمر «فوق» و«تحت»</h2><span class="badge">مفعّل افتراضياً</span></div>
+        <div class="toggle-row">
+          <div><strong>تفعيل فوق / تحت</strong><small>ينقل اللاعب لأعلى أو لأسفل من موقعه الحالي</small></div>
+          <label class="switch"><input type="checkbox" data-bind="movement.enabled" /><span></span></label>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-row"><label>كلمات «فوق»</label><input type="text" data-bind="movement.upWords" placeholder="فوق، up، ↑" /></div>
+          <div class="form-row"><label>كلمات «تحت»</label><input type="text" data-bind="movement.downWords" placeholder="تحت، down، ↓" /></div>
+          <div class="form-row"><label>مقدار الحركة في الارتفاع (Y)</label><input type="number" min="0" max="50" step="0.5" data-bind="movement.stepY" /></div>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-row"><label>أدنى ارتفاع مسموح</label><input type="number" min="0" data-bind="movement.minY" /></div>
+          <div class="form-row"><label>أعلى ارتفاع مسموح</label><input type="number" min="0" data-bind="movement.maxY" /></div>
+          <div class="form-row">
+            <label>الرقصة عند الانتقال <small>اختياري</small></label>
+            <input type="text" data-bind="movement.teleportEmoteId" dir="ltr" placeholder="emote-teleporting" list="emoteIdList" />
+          </div>
+        </div>
+        <div class="toggle-row">
+          <div><strong>حركة نسبية من موقع اللاعب</strong><small>عند الإيقاف ينتقل اللاعب لإحداثيات ثابتة تضبطها بالأسفل</small></div>
+          <label class="switch"><input type="checkbox" data-bind="movement.relative" /><span></span></label>
+        </div>
+        <div class="toggle-row">
+          <div><strong>أمر حساس (رد فوق/تحت بالهمس)</strong><small>عند «تلقائي ذكي» يُرسل الرد همساً، وأوقفه ليصير في الشات العام</small></div>
+          <label class="switch"><input type="checkbox" data-bind="movement.sensitive" /><span></span></label>
+        </div>
+        <div class="form-grid-2" id="fixedUpDownBox">
+          <div class="card-sub">
+            <strong>إحداثيات «فوق» الثابتة</strong>
+            <div class="coords-inline">
+              <input type="number" min="0" data-bind="movement.upTarget.x" placeholder="x" title="x" />
+              <input type="number" min="0" data-bind="movement.upTarget.y" placeholder="y" title="y" />
+              <input type="number" min="0" data-bind="movement.upTarget.z" placeholder="z" title="z" />
+              <select data-bind="movement.upTarget.facing"><option>FrontRight</option><option>FrontLeft</option><option>BackRight</option><option>BackLeft</option></select>
+            </div>
+            <input type="text" data-bind="movement.upReply" placeholder="رسالة الرد بعد فوق" />
+          </div>
+          <div class="card-sub">
+            <strong>إحداثيات «تحت» الثابتة</strong>
+            <div class="coords-inline">
+              <input type="number" min="0" data-bind="movement.downTarget.x" placeholder="x" title="x" />
+              <input type="number" min="0" data-bind="movement.downTarget.y" placeholder="y" title="y" />
+              <input type="number" min="0" data-bind="movement.downTarget.z" placeholder="z" title="z" />
+              <select data-bind="movement.downTarget.facing"><option>FrontRight</option><option>FrontLeft</option><option>BackRight</option><option>BackLeft</option></select>
+            </div>
+            <input type="text" data-bind="movement.downReply" placeholder="رسالة الرد بعد تحت" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>👥 اللاعبون الموجودون الآن في الروم</h2>
+          <button class="btn btn-soft" id="btnRefreshPlayers">🔄 تحديث القائمة</button>
+        </div>
+        <p class="section-desc">بدل ما تخمّن الإحداثيات في اللعبة: شغّل البوت، حدّث القائمة، واختر اسم أي لاعب ليُملأ موقعه تلقائياً في وجهة انتقال جديدة أو يُنسخ مباشرة.</p>
+        <div class="table-wrap"><table class="data-table" id="playersTable"></table></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>📍 وجهات الانتقال بالإحداثيات</h2>
+          <button class="btn btn-primary" id="btnAddDestOpen">+ إضافة وجهة</button>
+        </div>
+        <p class="section-desc">اكتب الكلمة التي تريدها + الإحداثيات (x, y, z)، أو التقط إحداثيات لاعب من القائمة أعلاه. عندما يكتبها أي لاعب في الروم، ينقله البوت إلى ذلك المكان فوراً.</p>
+        <div class="table-wrap"><table class="data-table" id="destTable"></table></div>
+      </div>
+
+      <div class="card" id="destEditorCard" hidden>
+        <div class="card-head"><h2 id="destEditorTitle">إضافة وجهة انتقال</h2><button class="btn btn-ghost" id="btnCancelDest">إلغاء ✕</button></div>
+        <div class="form-grid-3">
+          <div class="form-row"><label>اسم الوجهة (للعرض)</label><input type="text" id="destName" placeholder="الطابق الثاني" /></div>
+          <div class="form-row"><label>الكلمة التي ستُكتب في الروم *</label><input type="text" id="destWords" placeholder="ط2، الثاني" /></div>
+          <div class="form-row"><label>اتجاه النظر</label><select id="destFacing"><option>FrontRight</option><option>FrontLeft</option><option>BackRight</option><option>BackLeft</option></select></div>
+        </div>
+        <div class="coords-grid">
+          <div class="form-row"><label>X (يمين / يسار)</label><input type="number" min="0" step="0.5" id="destX" value="0" /></div>
+          <div class="form-row"><label>Y (الارتفاع / الطابق)</label><input type="number" min="0" step="0.5" id="destY" value="0" /></div>
+          <div class="form-row"><label>Z (أمام / خلف)</label><input type="number" min="0" step="0.5" id="destZ" value="0" /></div>
+        </div>
+        <div class="form-row"><label>رسالة الرد عند الوصول <small>اختياري</small></label><input type="text" id="destReply" placeholder="وصلت للطابق الثاني ✨" /></div>
+        <div class="form-row">
+          <label>📍 التقاط إحداثيات لاعب موجود في الروم <small>يملأ X, Y, Z تلقائياً من موقعه الحالي</small></label>
+          <div class="input-with-btn">
+            <select id="destPlayerPick"><option value="">— اختر لاعباً بعد تحديث القائمة —</option></select>
+            <button type="button" class="mini-btn" id="btnRefreshDestPlayers" title="تحديث">🔄</button>
+          </div>
+        </div>
+                <div class="form-grid-2">
+          <div class="form-row">
+            <label>نوع الانتقال</label>
+            <select id="destAccess">
+              <option value="public">عام 🌍 (مثل فوق/تحت — أي شخص)</option>
+              <option value="vip">VIP ⭐ (فقط VIP + المشرفين + المالك)</option>
+            </select>
+          </div>
+          <div class="toggle-row" style="margin:0">
+            <div><strong>رد همس</strong><small>اجعله همساً عند الحاجة</small></div>
+            <label class="switch"><input type="checkbox" id="destSensitive" /><span></span></label>
+          </div>
+        </div>
+        <div class="json-preview"><small>الحزمة التي سيرسلها البوت:</small><code id="destPayloadPreview"></code></div>
+        <div class="form-actions"><button class="btn btn-primary" id="btnSaveDest">حفظ الوجهة ✓</button></div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: أوامر إضافية ---------- -->
+    <section class="tab-panel" id="tab-custom">
+      <div class="card">
+        <div class="card-head"><h2>✨ أوامر مخصصة (أي شيء تريده)</h2><button class="btn btn-primary" id="btnAddCustomOpen">+ إضافة أمر</button></div>
+        <p class="section-desc">اربط أي كلمة بأي مزيج من: رد في الشات، رقصة، تفاعل (قلب/تصفيق/تحية)، انتقال لإحداثيات، أو نقل إلى روم آخر تملكه.</p>
+        <div class="table-wrap"><table class="data-table" id="customTable"></table></div>
+      </div>
+
+      <div class="card" id="customEditorCard" hidden>
+        <div class="card-head"><h2 id="customEditorTitle">إضافة أمر مخصص</h2><button class="btn btn-ghost" id="btnCancelCustom">إلغاء ✕</button></div>
+        <div class="form-grid-3">
+          <div class="form-row"><label>اسم الأمر (للعرض)</label><input type="text" id="customName" placeholder="تحية" /></div>
+          <div class="form-row"><label>كلمة الأمر في الشات *</label><input type="text" id="customWords" placeholder="اهلا، hi" /></div>
+          <div class="form-row"><label>الرد</label><input type="text" id="customReply" placeholder="أهلاً بك 💖" /></div>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-row"><label>رقصة (Emote ID)</label><input type="text" id="customEmote" dir="ltr" list="emoteIdList" placeholder="emote-wave" /></div>
+          <div class="form-row"><label>تفاعل</label><select id="customReaction"><option value="">بدون</option><option>heart</option><option>clap</option><option>thumbs</option><option>wave</option><option>wink</option></select></div>
+          <div class="form-row"><label>نقل إلى Room ID</label><input type="text" id="customRoomId" dir="ltr" placeholder="اختياري" /></div>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-row"><label>X <small>اختياري</small></label><input type="number" min="0" id="customX" placeholder="—" /></div>
+          <div class="form-row"><label>Y</label><input type="number" min="0" id="customY" placeholder="—" /></div>
+          <div class="form-row"><label>Z</label><input type="number" min="0" id="customZ" placeholder="—" /></div>
+        </div>
+        <div class="toggle-row">
+          <div><strong>أمر حساس (الرد بالهمس)</strong><small>الأوامر العامة تُرسل في شات الروم مع الوضع «تلقائي ذكي»</small></div>
+          <label class="switch"><input type="checkbox" id="customSensitive" /><span></span></label>
+        </div>
+        <div class="form-actions"><button class="btn btn-primary" id="btnSaveCustom">حفظ الأمر ✓</button></div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: اللاعبون في الروم ---------- -->
+    <section class="tab-panel" id="tab-players">
+      <div class="card">
+        <div class="card-head"><h2>👥 أسماء اللاعبين الموجودين في الروم الآن</h2><button class="btn btn-primary" id="btnRefreshPlayersTab">🔄 تحديث القائمة</button></div>
+        <p class="section-desc">تُجلب الأسماء والإحداثيات مباشرة من Highrise عبر البوت الشغّال. استخدم «التقاط» لإنشاء وجهة انتقال عند موقع أي لاعب بدون ما تكتب الإحداثيات يدوياً، أو «همس» لمراسلته مباشرة.</p>
+        <div class="table-wrap"><table class="data-table" id="playersTableTab"></table></div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: صلاحيات الأوامر ---------- -->
+        <section class="tab-panel" id="tab-permissions">
+      <div class="card owner-only" id="accountRequestsCard">
+        <div class="card-head">
+          <h2>📩 طلبات إنشاء الحسابات (موافقة المالك)</h2>
+          <button class="btn btn-soft" id="btnRefreshRequests">🔄 تحديث</button>
+        </div>
+        <p class="section-desc">أي شخص يطلب حساباً من صفحة الدخول لن يستطيع الدخول إلا بعد موافقتك هنا. يظهر الطلب لك وحدك (المالك).</p>
+        <div class="table-wrap"><table class="data-table" id="requestsTable"></table></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>🛡️ مشرفو البوت (تحكم بالأوامر الحساسة)</h2></div>
+          <p class="section-desc">هؤلاء فقط (معك ومع المالك) يقدرون يستخدمون أوامر الإدارة داخل اللعبة مثل: إضافة VIP، حفظ انتقال، حذف انتقال. <strong>VIP ليست لها صلاحية تحكم بالبوت.</strong></p>
+          <div class="input-with-btn">
+            <input type="text" id="adminNameInput" placeholder="اسم المشرف في Highrise" />
+            <button class="btn btn-soft" id="btnAddAdmin">+ إضافة</button>
+          </div>
+          <div class="chips" id="adminsList" style="margin-top:10px"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>⭐ قائمة VIP (للانتقالات الخاصة فقط)</h2></div>
+          <p class="section-desc">VIP يستطيعون استخدام انتقالات الـ VIP داخل اللعبة فقط. لا يملكون أي صلاحية إدارة للبوت. يمكنك إضافتهم/إزالتهم من هنا أو من داخل اللعبة.</p>
+          <div class="input-with-btn">
+            <input type="text" id="vipNameInput" placeholder="اسم لاعب VIP" />
+            <button class="btn btn-soft" id="btnAddVip">+ إضافة</button>
+          </div>
+          <div class="chips" id="vipsList" style="margin-top:10px"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>🔐 صلاحيات الأوامر حسب المستخدم</h2>
+          <div class="head-actions">
+            <button class="btn btn-soft" id="btnPermEveryone">👥 السماح للجميع</button>
+            <button class="btn btn-primary" id="btnAddPermOpen">+ إضافة مستخدم</button>
+          </div>
+        </div>
+        <p class="section-desc">حدّد من يستطيع استخدام أوامر البوت العامة. الانتقالات العامة (مثل فوق/تحت) تبقى عامة للجميع. المالك والمشرفون يملكون التحكم الكامل بالأوامر الحساسة.</p>
+        <div class="table-wrap"><table class="data-table" id="permTable"></table></div>
+      </div>
+
+<div class="card" id="permEditorCard" hidden>
+        <div class="card-head"><h2 id="permEditorTitle">إضافة صلاحية مستخدم</h2><button class="btn btn-ghost" id="btnCancelPerm">إلغاء ✕</button></div>
+        <div class="form-grid-2">
+          <div class="form-row"><label>اسم اللاعب في Highrise (أو User ID) *</label><input type="text" id="permUsername" placeholder="اكتب اسم اللاعب هنا" /></div>
+          <div class="toggle-row" style="border:none">
+            <div><strong>كل الأوامر مسموحة له</strong><small>عند الإيقاف اختر الأوامر المسموحة بالأسفل</small></div>
+            <label class="switch"><input type="checkbox" id="permAll" /><span></span></label>
+          </div>
+        </div>
+        <div id="permCommandsBox">
+          <label style="font-weight:700;display:block;margin-bottom:8px">اختر الأوامر المسموحة:</label>
+          <div class="perm-checks" id="permChecks"></div>
+        </div>
+        <div class="form-actions"><button class="btn btn-primary" id="btnSavePerm">حفظ الصلاحية ✓</button></div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: إرسال رسالة للروم ---------- -->
+    <section class="tab-panel" id="tab-broadcast">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>📢 التحدث عبر البوت إلى الروم</h2><span class="badge badge-green">مباشر</span></div>
+          <p class="section-desc">اكتب أي رسالة وسيقطعها البوت في شات الروم باسمه فوراً، أو أرسلها همساً للاعب محدد.</p>
+          <div class="form-row">
+            <label>رسالتك</label>
+            <textarea id="broadcastText" rows="4" placeholder="مثال: أهلاً بالجميع، فعالية الرقصة تبدأ الآن 🎉"></textarea>
+          </div>
+          <div class="form-row">
+            <label>إرسال إلى <small>الروم كله افتراضياً، أو اختر لاعباً للهمس</small></label>
+            <select id="broadcastTarget"><option value="">📢 كل اللاعبين في الروم</option></select>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary btn-lg" id="btnBroadcast">🚀 إرسال رسالة عبر البوت</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>📜 سجل الرسائل المرسلة</h2><button class="btn btn-ghost" id="btnClearBroadcast">مسح</button></div>
+          <div class="broadcast-history" id="broadcastHistory"><div class="field-help">لا توجد رسائل مرسلة بعد.</div></div>
+          <div class="hint-box">💡 لازم يكون البوت متصلاً بالروم (الشريط العلوي يظهر 🟢) حتى تصل الرسالة.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: التشغيل شبه الدائم ---------- -->
+    <section class="tab-panel" id="tab-autodeploy">
+      <div class="card">
+        <div class="card-head"><h2>⚡ تشغيل الموقع والبوت شبه الدائم (تلقائي)</h2><span class="badge badge-green">بضغطة واحدة</span></div>
+        <p class="section-desc">اضغط الزر أدناه وسيقوم الموقع تلقائياً: بتجهيز أداة الربط، إنشاء رابط عام، تشغيل المراقبة الدائمة (إعادة تشغيل البوت والنفق إذا انقطعا)، وفحص اتصال البوت — مع لوحة تخبرك بكل خطوة لحظياً.</p>
+        <div class="form-actions" style="justify-content:flex-start;margin-bottom:16px">
+          <button class="btn btn-primary btn-lg" id="btnAutoDeploy">⚡ ابدأ التشغيل التلقائي الآن</button>
+        </div>
+        <div class="deploy-steps" id="deploySteps"><div class="field-help">اضغط الزر أعلاه لرؤية خطوات التنفيذ هنا...</div></div>
+        <div class="public-url-box" id="publicUrlBox" hidden>
+          <strong>🌐 رابط موقعك العام (يعمل من أي جهاز):</strong>
+          <div class="input-with-btn" style="margin-top:8px">
+            <input type="text" id="publicUrlText" readonly dir="ltr" />
+            <button class="btn btn-soft" id="btnCopyPublic">نسخ</button>
+            <a class="btn btn-primary" id="btnOpenPublic" href="#" target="_blank" rel="noopener">فتح ↗</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>💓 المراقبة التلقائية</h2></div>
+          <div class="toggle-row"><div><strong>إبقاء البوت شغّالاً</strong><small>يعيد تشغيله تلقائياً خلال 30 ثانية إذا توقف</small></div><label class="switch"><input type="checkbox" id="chkWatchdog" checked /><span></span></label></div>
+          <div class="toggle-row"><div><strong>إبقاء الرابط العام نشطاً</strong><small>يعيد إنشاء النفق تلقائياً إذا انقطع</small></div><label class="switch"><input type="checkbox" id="chkAutoTunnel" checked /><span></span></label></div>
+          <div class="hint-box">⏱️ طالما هذا الجهاز يعمل والإنترنت متصل، يبقى البوت والموقع شغّالين 24 ساعة أو أكثر دون تدخل منك.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>🏗️ استضافة دائمة 24/7 مستقلة عن جهازك</h2></div>
+          <p class="section-desc">إذا أردت ألا يتوقف البوت حتى عند إغلاق الجهاز، انشر الحزمة مرة واحدة على سحابة مجانية/مدفوعة بخطوات السحب والإفلات (بدون PowerShell):</p>
+          <div class="form-actions" style="justify-content:flex-start;margin-bottom:10px"><a class="btn btn-soft" href="host-bundle.zip" download>📦 تحميل حزمة الاستضافة (ZIP)</a></div>
+          <ol class="steps compact" id="manualSteps"></ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: المحاكي ---------- -->
+    <section class="tab-panel" id="tab-simulator">
+      <div class="grid-sim">
+        <div class="card sim-card">
+          <div class="card-head"><h2>🧪 محاكي شات الروم</h2><span class="badge badge-green">تجربة مباشرة</span></div>
+          <p class="section-desc">جرّب الأوامر كما سيكتبها اللاعب داخل Highrise، وشاهد بالضبط أي حزم سيرسلها البوت. لا يحتاج التوكن.</p>
+          <div class="sim-stage" id="simStage">
+            <div class="sim-avatar" id="simAvatar"><div class="av-head"></div><div class="av-body"></div><span class="av-label" id="simAvatarLabel">Y = 0</span></div>
+            <div class="sim-floor"></div>
+          </div>
+          <div class="sim-chat" id="simChat"></div>
+          <div class="sim-input-row">
+            <input type="text" id="simName" value="تستر" placeholder="اسم اللاعب" style="max-width:110px" />
+            <input type="text" id="simInput" placeholder="اكتب أمراً مثل: فوق / تحت / 1 / ط2 / مساعدة" />
+            <button class="btn btn-primary" id="btnSimSend">إرسال ↵</button>
+          </div>
+          <div class="chips" id="simChips"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>🔍 الحزم المرسلة (Payload)</h2><button class="btn btn-ghost" id="btnSimClear">مسح</button></div>
+          <pre class="code-box" id="simPayload">اكتب أمراً في المحاكي لعرض الحزم التي ستنفّذها اللعبة...</pre>
+          <div class="hint-box">هذه نفس الحزم التي يرسلها البوت إلى <code>wss://highrise.game/web/botapi</code> عند تشغيله فعلياً.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: التصدير ---------- -->
+    <section class="tab-panel" id="tab-export">
+      <div class="card">
+        <div class="card-head"><h2>📦 تصدير بوتك</h2><span class="badge badge-green">جاهز للتشغيل</span></div>
+        <div class="export-actions">
+          <button class="btn btn-primary btn-lg" id="btnDownloadBot">⬇️ تحميل bot.js (ملف واحد جاهز)</button>
+          <button class="btn btn-soft" id="btnDownloadConfig">تحميل config.json</button>
+          <button class="btn btn-soft" id="btnDownloadPackage">تحميل package.json</button>
+          <button class="btn btn-ghost" id="btnCopyCode">نسخ الكود</button>
+        </div>
+        <div class="export-tools">
+          <a class="btn btn-soft" href="host-bundle.zip" download>🌐 تحميل حزمة الاستضافة الكاملة (ZIP)</a>
+          <label class="btn btn-ghost file-btn">📂 استيراد config.json<input type="file" id="fileImport" accept=".json" hidden /></label>
+          <button class="btn btn-ghost" id="btnReset">↺ استعادة الإعدادات الافتراضية</button>
+        </div>
+        <pre class="code-box code-large" id="codePreview"></pre>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>🚀 طريقة التشغيل بـ 4 خطوات</h2></div>
+        <ol class="steps">
+          <li><strong>أنشئ بوتاً</strong> من <a href="https://create.highrise.game" target="_blank" rel="noopener">بوابة Create</a> ← Bots ← أنشئ بوتاً جديداً، وانسخ <code>API Token</code> و <code>Room ID</code> وضعهما في «الإعدادات العامة».</li>
+          <li><strong>أضف البوت إلى رومك</strong> من لوحة إدارة الروم / البوتات في بوابة Create.</li>
+          <li><strong>حمّل <code>bot.js</code></strong> من الأعلى وضعه في مجلد فارغ، ثم افتح الطرفية في ذلك المجلد.</li>
+          <li><strong>شغّله:</strong> <code>node bot.js</code> (يحتاج Node 18+؛ على Node 22+ يعمل بلا أي تثبيت). أبقِ الطرفية مفتوحة أو ارفع الملف على استضافة دائمة مثل Render أو VPS.</li>
+        </ol>
+        <div class="hint-box">🔒 إذا تركت التوكن فارغاً في اللوحة، شغّل البوت هكذا: <code>$env:HIGHRISE_TOKEN="توكنك"; $env:HIGHRISE_ROOM="رقم الروم"; node bot.js</code> (PowerShell).</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>🌐 تشغيل دائم 24/7 من المتصفح (بدون PowerShell)</h2><span class="badge badge-green">استضافة سحابية</span></div>
+        <p class="section-desc">الرابط الحالي يعمل طالما جهازك شغّال. إذا تبي البوت يشتغل طول الوقت حتى لو سكّرت الجهاز، انشر <code>host-bundle.zip</code> مرة واحدة على استضافة سحابية:</p>
+        <ol class="steps">
+          <li>حمّل <code>host-bundle.zip</code> من الأعلى وارفع محتوياته إلى مستودع جديد في <a href="https://github.com/new" target="_blank" rel="noopener">GitHub</a> (بالسحب والإفلات، بلا أوامر).</li>
+          <li>افتح <a href="https://dashboard.render.com/select-repo?type=blueprint" target="_blank" rel="noopener">Render → New Blueprint</a> واربط المستودع؛ ملف <code>render.yaml</code> يضبط كل شيء تلقائياً.</li>
+          <li>بعد دقيقة يعطيك Render رابطاً ثابتاً مثل <code>https://xxx.onrender.com</code>؛ افتحه من أي جهاز، الصق التوكن واضغط <strong>«تشغيل البوت الآن»</strong>.</li>
+        </ol>
+        <div class="hint-box">💡 للبقاء متصلاً 24/7 دون توقف اختر خطة مدفوعة على Render (~$7/شهر) أو أي VPS رخيص؛ الخطة المجانية قد تُخمّد الخدمة بعد 15 دقيقة من عدم النشاط.</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+<datalist id="emoteIdList"></datalist>
+
+<script src="emotes.js"></script>
+<script src="config-default.js"></script>
+<script src="bot-runtime.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
