@@ -182,6 +182,8 @@ function startBot(owner) {
   stopBot(true);
   currentOwner = owner || currentOwner || DEFAULT_USER;
   config = loadAccount(currentOwner);
+  if (process.env.HIGHRISE_TOKEN && !String(config.bot.token || '').trim()) config.bot.token = String(process.env.HIGHRISE_TOKEN).trim();
+  if (process.env.HIGHRISE_ROOM && !String(config.bot.roomId || '').trim()) config.bot.roomId = String(process.env.HIGHRISE_ROOM).trim();
   if (!String(config.bot.token || '').trim() || !String(config.bot.roomId || '').trim()) {
     status.error = 'أدخل API Token و Room ID من «الإعدادات العامة» ثم اضغط تشغيل';
     pushLog('⚠️ ' + status.error, 'error');
@@ -201,7 +203,7 @@ function startBot(owner) {
       try {
         config = newCfg;
         saveAccount(currentOwner || DEFAULT_USER, config);
-      pushLog('✅ تم حفظ إعدادات الحساب تلقائيًا من داخل اللعبة', 'info');
+        pushLog('✅ تم حفظ إعدادات الحساب تلقائيًا من داخل اللعبة', 'info');
         broadcast('status', getState(), true);
     } catch (e) { pushLog('⚠️ تعذّر حفظ إعدادات اللعبة: ' + e.message, 'error'); }
     }
@@ -657,4 +659,8 @@ server.listen(PORT, '0.0.0.0', function () {
   console.log('  حساب المالك: ' + DEFAULT_USER);
   console.log('=====================================================\n');
   if (autoTunnel) startTunnel();
+  if (process.env.AUTO_START_BOT !== 'false' &&
+      (fs.existsSync(accountPath(DEFAULT_USER)) || (process.env.HIGHRISE_TOKEN && process.env.HIGHRISE_ROOM))) {
+    startBot(DEFAULT_USER);
+  }
 });

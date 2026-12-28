@@ -10,7 +10,8 @@
   function createHighriseBot(config) {
     'use strict';
 
-    const WS_URL = 'wss://highrise.game/web/botapi';
+    const WS_EVENTS = ['SessionMetadata', 'ChatEvent', 'UserMovedEvent', 'UserJoinedEvent', 'UserLeftEvent', 'EmoteEvent', 'ReactionEvent'];
+    const WS_URL = 'wss://highrise.game/web/botapi?events=' + WS_EVENTS.join(',');
     const cfg = config || {};
     const botCfg = cfg.bot || {};
     const settings = cfg.settings || {};
@@ -31,7 +32,19 @@
       return { stop: function () {}, state: {}, error: msg };
     }
 
-    const WebSocketImpl = typeof WebSocket !== 'undefined' ? WebSocket : require('ws');
+    // في Node يجب استخدام حزمة ws لأن WebSocket المدمج يتجاهل الترويسات المخصصة (api-token / room-id)
+    let WebSocketImpl = null;
+    if (typeof require === 'function' && typeof module !== 'undefined' && module.exports) {
+      try { WebSocketImpl = require('ws'); } catch (e) { WebSocketImpl = null; }
+    }
+    if (!WebSocketImpl && typeof WebSocket !== 'undefined') WebSocketImpl = WebSocket;
+    if (!WebSocketImpl) {
+      const msg = 'حزمة ws غير مثبّتة؛ نفّذ npm install لدعم ترويسات Highrise.';
+      if (typeof config.onLog === 'function') config.onLog(msg, 'error');
+      console.error('[Highrise Bot]', msg);
+      if (!config.noExit && typeof process !== 'undefined' && process.exit) process.exit(1);
+      return { stop: function () {}, state: {}, error: msg };
+    }
     const FACINGS = ['FrontRight', 'FrontLeft', 'BackRight', 'BackLeft'];
 
     const positions = new Map();   // userId -> {x,y,z,facing}
@@ -43,6 +56,7 @@
     let roomOwnerId = null;
     let lastFrameAt = Date.now();
     let keepAliveTimer = null;
+    let positionsTimer = null;
     let watchdogTimer = null;
     let reconnectTimer = null;
     let stopped = false;
@@ -68,16 +82,18 @@
     }
 
     function makeRid() {
-      return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+      const r = function () { return Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0'); };
+      return r() + r() + '-' + r() + '-4' + r().slice(1) + '-a' + r().slice(1) + '-' + r() + r() + r();
     }
 
     function normalize(text) {
-      return String(text == null ? '' : text).trim().toLowerCase();
+      return String(text == null ? '' : text).trim().replace(/\s+/g, ' ').toLowerCase();
     }
 
     function wordList(value) {
       if (Array.isArray(value)) return value.filter(Boolean).map(normalize);
-      return String(value || '').split(/[?,|\n]+/).map(function (s) { return normalize(s); }).filter(Boolean);
+      return String(value || '').split(/[،,؛;\n|/]+/).map(function (s) { return normalize(s); }).filter(Boolean);
     }
 
     function hasName(list, user) {
@@ -119,7 +135,7 @@
 
     function validCoord(v) {
       const n = Number(v);
-      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+      return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
     }
 
     function cleanFacing(f) {
@@ -326,18 +342,13 @@
       // أوامر الإدارة الحساسة: المالك + المشرفون الذين يحددهم المالك فقط (وليس VIP)
       if (isAdminCmd) return isBotAdmin(user);
 
-      // VIP للانتقالات فقط
+      // VIP للانتقالات فقط (لا يخضع لقائمة صلاحيات الأوامر)
       if (access === 'vip') {
-        if (!(isVipUser(user) || isBotAdmin(user))) return false;
+        return isVipUser(user) || isBotAdmin(user);
       }
 
       // الانتقالات/الأوامر العامة تبقى عامة مثل فوق/تحت
-      if (access === 'public') {
-        const mode = settings.permissionsMode || 'everyone';
-        if (mode !== 'byUser') return true;
-      // في وضع byUser: العام مسموح للجميع
-        return true;
-      }
+      if (access === 'public') return true;
 
       // fallback لوضع byUser
       const mode = settings.permissionsMode || 'everyone';
@@ -403,7 +414,7 @@
           destinations.push(dest); persistConfig(); pendingTeleport.delete(user.id);
           return { reply: '✅ تم حفظ انتقال عام "' + pending.name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') - أي شخص يكتب اسمه ينتقل', sensitive: true };
         }
-        if (/^(vip|خاص|فيs*ايs*بي)$/i.test(low)) {
+        if (/^(vip|خاص|في\s*اي\s*بي)$/i.test(low)) {
           const dest = { id: 't' + Date.now().toString(36), name: pending.name, words: pending.name, x: pending.x, y: pending.y, z: pending.z, facing: pending.facing || 'FrontRight', reply: 'تم نقلك إلى ' + pending.name + ' ⭐', access: 'vip', enabled: true };
           destinations.push(dest); persistConfig(); pendingTeleport.delete(user.id);
           return { reply: '✅ تم حفظ انتقال VIP "' + pending.name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') - VIP + المشرفين + المالك فقط', sensitive: true };
@@ -411,9 +422,9 @@
       }
 
       // save teleport at current player position
-      let r = m(/^(?:ضع|سجل|حفظ|اضف|أضف)s+(?:انتقال|نقطة|مكان)s+(.+?)(?:s+هنا)?s*$/i);
+      let r = m(/^(?:ضع|سجل|حفظ|اضف|أضف)\s+(?:انتقال|نقطة|مكان)\s+(.+?)(?:\s+هنا)?\s*$/i);
       if (r) {
-        const name = r[1].trim().replace(/s+هنا$/,'').trim();
+        const name = r[1].trim().replace(/\s+هنا$/,'').trim();
         if (!name) return { reply: 'اكتب اسم المكان. مثال: ضع انتقال المسرح هنا', sensitive: true };
         const pos = positions.get(user.id);
         if (!pos) { refreshPositions(); return { reply: 'ما لقيت موقعك الآن. تحرك خطوة ثم أعد المحاولة.', sensitive: true }; }
@@ -422,49 +433,49 @@
       }
 
       // VIP management
-      r = m(/^(?:اضف|أضف|ضيف)s+(?:vip|فيs*ايs*بي)s+(.+)$/i);
+      r = m(/^(?:اضف|أضف|ضيف)\s+(?:vip|في\s*اي\s*بي)\s+(.+)$/i);
       if (r) {
         const name = r[1].trim().replace(/^[@#]/,'');
         settings.vipUsers = Array.isArray(settings.vipUsers) ? settings.vipUsers : [];
         const ok = addUniqueName(settings.vipUsers, name); persistConfig();
         return { reply: ok ? ('⭐ تمت إضافة ' + name + ' إلى VIP (انتقالات VIP فقط)') : (name + ' موجود بالفعل في VIP'), sensitive: true };
       }
-      r = m(/^(?:ازل|احذف|حذف|شيل|remove)s+(?:vip|فيs*ايs*بي)s+(.+)$/i);
+      r = m(/^(?:ازل|احذف|حذف|شيل|remove)\s+(?:vip|في\s*اي\s*بي)\s+(.+)$/i);
       if (r) {
         const name = r[1].trim().replace(/^[@#]/,'');
         settings.vipUsers = Array.isArray(settings.vipUsers) ? settings.vipUsers : [];
         const ok = removeName(settings.vipUsers, name); persistConfig();
         return { reply: ok ? ('🗑️ تمت إزالة ' + name + ' من VIP') : (name + ' غير موجود في VIP'), sensitive: true };
       }
-      if (/^(?:قائمةs+)?vip$|^(?:عرض|اعرض)s+vip$/i.test(low)) {
+      if (/^(?:قائمة\s+)?vip$|^(?:عرض|اعرض)\s+vip$/i.test(low)) {
         const list = Array.isArray(settings.vipUsers) ? settings.vipUsers : [];
         return { reply: list.length ? ('⭐ VIP (' + list.length + '): ' + list.join('، ')) : 'قائمة VIP فارغة', sensitive: true };
       }
 
       // bot admins management (owner only)
-      r = m(/^(?:اضف|أضف|ضيف)s+(?:مشرف|ادمن|admin)s+(.+)$/i);
+      r = m(/^(?:اضف|أضف|ضيف)\s+(?:مشرف|ادمن|admin)\s+(.+)$/i);
       if (r) {
-        if (!isOwnerUser(user)) return { reply: 'فقط المالك  يقدر يضيف مشرفين', sensitive: true };
+        if (!isOwnerUser(user)) return { reply: 'فقط المالك يقدر يضيف مشرفين', sensitive: true };
         const name = r[1].trim().replace(/^[@#]/,'');
         settings.botAdmins = Array.isArray(settings.botAdmins) ? settings.botAdmins : [];
         const ok = addUniqueName(settings.botAdmins, name); persistConfig();
         return { reply: ok ? ('🛡️ تمت إضافة ' + name + ' كمشرف تحكم بالبوت') : (name + ' موجود بالفعل'), sensitive: true };
       }
-      r = m(/^(?:ازل|احذف|حذف|شيل|remove)s+(?:مشرف|ادمن|admin)s+(.+)$/i);
+      r = m(/^(?:ازل|احذف|حذف|شيل|remove)\s+(?:مشرف|ادمن|admin)\s+(.+)$/i);
       if (r) {
-        if (!isOwnerUser(user)) return { reply: 'فقط المالك  يقدر يحذف مشرفين', sensitive: true };
+        if (!isOwnerUser(user)) return { reply: 'فقط المالك يقدر يحذف مشرفين', sensitive: true };
         const name = r[1].trim().replace(/^[@#]/,'');
         settings.botAdmins = Array.isArray(settings.botAdmins) ? settings.botAdmins : [];
         const ok = removeName(settings.botAdmins, name); persistConfig();
         return { reply: ok ? ('🗑️ تمت إزالة ' + name + ' من المشرفين') : (name + ' غير موجود'), sensitive: true };
       }
-      if (/^(?:قائمةs+)?(?:المشرفين|admins?)$/i.test(low)) {
+      if (/^(?:قائمة\s+)?(?:المشرفين|admins?)$/i.test(low)) {
         const list = Array.isArray(settings.botAdmins) ? settings.botAdmins : [];
         return { reply: list.length ? ('🛡️ المشرفين (' + list.length + '): ' + list.join('، ')) : 'لا يوجد مشرفون (المالك فقط)', sensitive: true };
       }
 
       // delete teleport
-      r = m(/^(?:حذف|ازل|احذف)s+(?:انتقال|مكان)s+(.+)$/i);
+      r = m(/^(?:حذف|ازل|احذف)\s+(?:انتقال|مكان)\s+(.+)$/i);
       if (r) {
         const name = normalize(r[1].trim());
         const i = destinations.findIndex(function (d) { return normalize(d.name) === name || wordList(d.words).indexOf(name) !== -1; });
@@ -474,7 +485,7 @@
       }
 
       // list teleports
-      if (/^(?:قائمةs+)?(?:الانتقالات|الاماكن|المواقع)$/i.test(low)) {
+      if (/^(?:قائمة\s+)?(?:الانتقالات|الاماكن|المواقع)$/i.test(low)) {
         const pubs = destinations.filter(function(d){return d.enabled!==false && (d.access||'public')!=='vip';}).map(function(d){return d.name;});
         const vips = destinations.filter(function(d){return d.enabled!==false && d.access==='vip';}).map(function(d){return d.name;});
         return { reply: ('📍 عام: ' + (pubs.join('، ')||'—') + ' | ⭐ VIP: ' + (vips.join('، ')||'—')).slice(0,240), sensitive: true };
@@ -589,7 +600,7 @@
           botUserId = data.user_id || data.bot_id || null;
           roomOwnerId = (data.room_info && data.room_info.owner_id) || data.owner_id || null;
           retry = 0;
-          log('تم الاتصال بنجاح ✅ bot_id =', botUserId, '| room =', (data.room_info && data.room_info.display_name) || roomId);
+          log('تم الاتصال بنجاح ✅ bot_id =', botUserId, '| room =', (data.room_info && (data.room_info.room_name || data.room_info.display_name)) || roomId);
           notifyStatus();
           refreshPositions();
           break;
@@ -622,6 +633,7 @@
 
     function cleanup() {
       if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
+      if (positionsTimer) { clearInterval(positionsTimer); positionsTimer = null; }
       if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null; }
       if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
       pending.forEach(function (p) { clearTimeout(p.timer); p.reject(new Error('انقطع الاتصال')); });
@@ -648,6 +660,9 @@
         keepAliveTimer = setInterval(function () {
           if (ws && ws.readyState === 1) ws.send(JSON.stringify({ _type: 'KeepaliveRequest' }));
         }, 14000);
+        positionsTimer = setInterval(function () {
+          if (ws && ws.readyState === 1) refreshPositions();
+        }, 20000);
         watchdogTimer = setInterval(function () {
           if (Date.now() - lastFrameAt > 38000) {
             log('انقطع صمت السيرفر، إعادة الاتصال...');
