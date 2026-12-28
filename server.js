@@ -74,7 +74,7 @@ let tunnelProc = null;
 let tunnelUrl = null;
 let tunnelStartedAt = null;
 let tunnelRestarts = 0;
-let autoTunnel = true;
+let autoTunnel = process.platform === 'win32';
 let watchdogEnabled = true;
 let lastHeartbeat = 0;
 
@@ -260,7 +260,6 @@ function downloadFile(url, dest, redirects) {
 
 function startTunnel() {
   if (process.platform !== 'win32') {
-    pushLog('⚠️ النفق التلقائي يدعم Windows حالياً؛ استخدم الاستضافة السحابية أدناه', 'error');
     return Promise.resolve({ ok: false, error: 'النفق التلقائي يتطلب Windows' });
   }
   if (tunnelProc && tunnelUrl) return Promise.resolve({ ok: true, url: tunnelUrl });
