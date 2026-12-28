@@ -16,6 +16,8 @@
     players: ['اللاعبون في الروم', 'أسماء وإحداثيات اللاعبين الموجودين الآن مباشرة من Highrise'],
     permissions: ['صلاحيات الأوامر', 'حدّد لكل لاعب كل الأوامر أو أوامر محددة فقط'],
     custom: ['أوامر إضافية', 'اربط أي كلمة بأي رد أو رقصة أو تفاعل أو انتقال'],
+    smartadd: ['🪄 صانع الأوامر', 'اكتب فكرتك بأي صيغة فتُنفّذ فوراً دون إعادة تشغيل'],
+    multibot: ['🤖 عدة بوتات', 'أضف وشغّل أكثر من بوت معاً في نفس الموقع — للمالك فقط'],
     broadcast: ['إرسال رسالة للروم', 'تحدّث عبر البوت إلى جميع اللاعبين أو همس لاعب محدد'],
     autodeploy: ['التشغيل شبه الدائم', 'نشر تلقائي بضغطة واحدة + مراقبة وإعادة تشغيل + دليل سحابي'],
     catalog: ['كل الأوامر', 'محرر شامل لجميع أوامر البوت مع بحث وتعديل فوري — للمالك فقط'],
@@ -470,7 +472,8 @@
     const usedIds = new Set(config.dances.map(function (d) { return d.emoteId; }));
     const usedNames = new Set(config.dances.map(function (d) { return normalize(d.name); }));
     const usedWords = new Set(config.dances.reduce(function (acc, d) { return acc.concat(wordsArray(d.words).map(normalize)); }, []));
-    const pool = EMOTES.filter(function (e) {
+    const freePool = FREE_LIST.length ? FREE_LIST : EMOTES;
+    const pool = freePool.filter(function (e) {
       return !usedIds.has(e.id) && !usedNames.has(normalize(e.name));
     }).sort(function (a, b) {
       const score = function (e) { return /^dance|^emote/i.test(e.id) ? 0 : 1; };
@@ -748,9 +751,187 @@
     if (v) v.querySelectorAll('[data-del-vip]').forEach(function(b){ b.addEventListener('click', function(){ config.settings.vipUsers.splice(Number(b.dataset.delVip),1); save(); renderAdminsVips(); }); });
   }
 
+  /* ============ خانة الرقصات المسماة + صانع الأوامر ============ */
+  const FREE_LIST = Array.isArray(window.FREE_EMOTES) ? window.FREE_EMOTES : [];
+
+  function applyServerStateConfig(state) {
+    if (!state || !state.config) return;
+    syncPending = false;
+    config = clone(state.config);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch (e) {}
+    renderAll();
+    if (window.__isOwner) loadCatalog();
+  }
+
+  function renderNamedDances() {
+    const sel = $('#namedDanceEmote');
+    if (!sel) return;
+    if (!sel.options.length) {
+      const grp = document.createElement('optgroup');
+      grp.label = 'رقصات مجانية 100% ومضمونة للجميع';
+      FREE_LIST.forEach(function (e) {
+        const opt = document.createElement('option');
+        opt.value = e.id;
+        opt.textContent = (e.ar ? e.ar + ' — ' : '') + e.name + ' (' + e.id + ')';
+        grp.appendChild(opt);
+      });
+      sel.appendChild(grp);
+    }
+    const box = $('#namedDanceList');
+    if (!box) return;
+    const named = config.dances.filter(function (d) { return d.namedCustom === true || d.repeat === true; });
+    if (!named.length) {
+      box.innerHTML = '<div class="empty-row">لا توجد رقصات مخصصة بعد — أضف أول رقصة باسمك بالأعلى 👆</div>';
+      return;
+    }
+    box.innerHTML = '<div class="field-help" style="margin-bottom:8px"><strong>الرقصات المسماة المضافة (' + named.length + '):</strong> اكتب الاسم وحدَه في الروم لتتكرر حتى «توقف»</div>' +
+      named.map(function (d) {
+        return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;margin-bottom:6px;border:1px solid rgba(255,255,255,.12);border-radius:10px">' +
+          '<span class="badge badge-green">' + esc(wordsArray(d.words)[0] || '?') + '</span>' +
+          '<strong>' + esc(d.name || '') + '</strong>' +
+          '<code style="opacity:.75;font-size:12px">' + esc(d.emoteId || '') + '</code>' +
+          '<span style="flex:1"></span>' +
+          '<button class="btn btn-danger btn-sm" data-del-named="' + esc(d.id || '') + '">حذف</button>' +
+          '</div>';
+      }).join('');
+    $$('[data-del-named]', box).forEach(function (b) {
+      b.addEventListener('click', async function () {
+        if (!confirm('حذف هذه الرقصة المسماة؟')) return;
+        try {
+          const r = await api('/api/commands/delete', { kind: 'dance', id: b.dataset.delNamed });
+          if (r && r.state) applyServerStateConfig(r.state);
+          toast('🗑️ تم حذف الرقصة', false);
+        } catch (e) { toast(e.message, true); }
+      });
+    });
+  }
+
+  function initNamedDanceAndSmartUI() {
+    if (!$('#btnAddNamedDance')) return;
+    $('#btnAddNamedDance').addEventListener('click', async function () {
+      const word = $('#namedDanceWord').value.trim();
+      if (!word) { toast('اكتب الاسم أو الكلمة التي ستُكتب في الروم', true); return; }
+      const btn = this;
+      btn.disabled = true;
+      try {
+        const r = await api('/api/dances/named', {
+          word: word,
+          emoteId: $('#namedDanceEmote').value,
+          danceNumber: $('#namedDanceNumber').value.trim(),
+          access: $('#namedDanceAccess').value
+        });
+        if (r && r.state) applyServerStateConfig(r.state);
+        $('#namedDanceWord').value = '';
+        $('#namedDanceNumber').value = '';
+        toast('💃 أُضيفت الرقصة «' + word + '» مكررة بلا توقف ✅');
+      } catch (e) { toast(e.message, true); }
+      finally { btn.disabled = false; }
+    });
+
+    $('#btnFixPaidDances').addEventListener('click', async function () {
+      try {
+        const r = await api('/api/dances/fix-paid', {});
+        if (r && r.state) applyServerStateConfig(r.state);
+        toast((r.report && r.report[0]) || '✅ تم الفحص', false);
+      } catch (e) { toast(e.message, true); }
+    });
+
+    const smartBox = $('#smartResult');
+    async function smartRun(idea) {
+      const txt = String(idea || '').trim();
+      if (!txt) { toast('اكتب فكرتك أولاً', true); return; }
+      if (smartBox) smartBox.textContent = '⏳ جاري فهم الفكرة وتنفيذها...';
+      try {
+        const r = await api('/api/commands/smart', { idea: txt });
+        if (r && r.state) applyServerStateConfig(r.state);
+        if (smartBox) smartBox.textContent = (r.report && r.report.length ? r.report.join('\n') : (r.error || '✅ تم التنفيذ فوراً'));
+        toast(r.applied ? '🚀 نُفّذت الفكرة فوراً ✅' : 'ℹ️ ' + (r.report && r.report[0] ? r.report[0].slice(0, 90) : 'اكتب تفاصيل أكثر'), !r.applied);
+      } catch (e) {
+        if (smartBox) smartBox.textContent = '❌ ' + e.message;
+        toast(e.message, true);
+      }
+    }
+    $('#btnSmartRun').addEventListener('click', function () { smartRun($('#smartIdea').value); });
+    $('#btnSmartClear').addEventListener('click', function () { $('#smartIdea').value = ''; if (smartBox) smartBox.textContent = 'اكتب فكرتك بالأعلى ثم اضغط «نفّذ الفكرة فوراً».'; });
+    $$('[data-smart]').forEach(function (b) {
+      b.addEventListener('click', function () { $('#smartIdea').value = b.dataset.smart; smartRun(b.dataset.smart); });
+    });
+    window.__smartRun = smartRun;
+  }
+
+  /* ============ إدارة عدة بوتات (للمالك فقط) ============ */
+  let cachedBots = [];
+  function renderBotList(bots) {
+    if (!Array.isArray(bots)) return;
+    cachedBots = bots;
+    const cnt = $('#navBotCount'); if (cnt) cnt.textContent = String(bots.length);
+    const box = $('#botListBox'); if (!box) return;
+    box.innerHTML = bots.map(function (b) {
+      const pill = b.connected ? '<span class="badge badge-green">🟢 متصل</span>' : (b.running ? '<span class="badge">🟡 جاري الاتصال</span>' : '<span class="badge">⚪ متوقف</span>');
+      const id = esc(b.id || '');
+      return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px;margin-bottom:8px;border:1px solid rgba(255,255,255,.14);border-radius:12px">' +
+        '<div style="min-width:170px"><strong>' + (b.isMain ? '👑 ' : '🤖 ') + esc(b.name || b.id) + '</strong>' +
+        '<div class="field-help">ID: ' + id + ' · Room: ' + esc(b.roomId || '—') + ' · Token: ' + esc(b.tokenPreview || '—') + '</div></div>' +
+        pill +
+        (b.error ? '<span class="field-help" style="color:#ff8b8b">' + esc(String(b.error).slice(0, 90)) + '</span>' : '') +
+        '<span style="flex:1"></span>' +
+        '<button class="btn btn-primary btn-sm" data-bot-ctrl="' + id + '" data-act="start">▶ تشغيل</button>' +
+        '<button class="btn btn-soft btn-sm" data-bot-ctrl="' + id + '" data-act="restart">🔄 إعادة</button>' +
+        '<button class="btn btn-danger btn-sm" data-bot-ctrl="' + id + '" data-act="stop">■ إيقاف</button>' +
+        (b.isMain ? '' : '<button class="btn btn-ghost btn-sm" data-bot-ctrl="' + id + '" data-act="delete">🗑 حذف</button>') +
+        '</div>';
+    }).join('');
+    $$('[data-bot-ctrl]', box).forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        const id = btn.dataset.botCtrl, act = btn.dataset.act;
+        if (act === 'delete' && !confirm('حذف هذا البوت نهائياً؟')) return;
+        btn.disabled = true;
+        try {
+          const r = await api('/api/bots/control', { id: id, action: act });
+          if (r && r.bots) renderBotList(r.bots);
+          if (r && r.state) applyLiveState(r.state);
+          toast('✅ تم ' + (act === 'start' ? 'تشغيل' : act === 'stop' ? 'إيقاف' : act === 'restart' ? 'إعادة تشغيل' : 'حذف') + ' البوت', false);
+        } catch (e) { toast(e.message, true); }
+        finally { btn.disabled = false; }
+      });
+    });
+  }
+
+  function initMultiBotUI() {
+    if (!$('#btnAddBot')) return;
+    $('#btnAddBot').addEventListener('click', async function () {
+      const name = $('#newBotName').value.trim();
+      const token = $('#newBotToken').value.trim();
+      const roomId = $('#newBotRoom').value.trim();
+      if (!name || !token || !roomId) { toast('أدخل الاسم والتوكن و Room ID', true); return; }
+      const btn = this; btn.disabled = true;
+      try {
+        const r = await api('/api/bots/add', { name: name, token: token, roomId: roomId });
+        if (r && r.bots) renderBotList(r.bots);
+        if (r && r.state) applyLiveState(r.state);
+        $('#newBotName').value = ''; $('#newBotToken').value = ''; $('#newBotRoom').value = '';
+        toast('🤖 أُضيف البوت «' + name + '»' + (r.started ? ' ويعمل الآن ✅' : ' — تحقق من البيانات'), !r.started);
+      } catch (e) { toast(e.message, true); }
+      finally { btn.disabled = false; }
+    });
+    $('#btnRefreshBots').addEventListener('click', async function () {
+      try { const r = await api('/api/bots', {}); if (r && r.bots) renderBotList(r.bots); toast('✅ تحدّثت حالة البوتات'); }
+      catch (e) { toast(e.message, true); }
+    });
+    $('#btnCopyBotEnv').addEventListener('click', async function () {
+      try {
+        const r = await api('/api/bots', {});
+        const val = r.envHint || '[]';
+        if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText('HIGHRISE_BOTS=' + val);
+        prompt('ضع هذه القيمة في متغير البيئة HIGHRISE_BOTS على Render لتبقى البوتات دائماً:', 'HIGHRISE_BOTS=' + val);
+      } catch (e) { toast(e.message, true); }
+    });
+  }
+
   function renderAll() {
     bindInputs();
     renderDances();
+    renderNamedDances();
     renderDestinations();
     renderCustom();
     renderPermissions();
@@ -1067,7 +1248,7 @@
 
   /* ============ التنقل ============ */
   function switchTab(tab) {
-    if (!window.__isOwner && (tab === 'catalog' || tab === 'doctor')) return;
+    if (!window.__isOwner && (tab === 'catalog' || tab === 'doctor' || tab === 'smartadd' || tab === 'multibot')) return;
     $$('.nav-item').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === tab); });
     $$('.tab-panel').forEach(function (p) { p.classList.toggle('active', p.id === 'tab-' + tab); });
     $('#pageTitle').textContent = (TAB_INFO[tab] || ['', ''])[0];
@@ -1252,6 +1433,7 @@
     btn.textContent = liveRunning ? '■ إيقاف البوت' : '▶ تشغيل البوت الآن';
     btn.classList.toggle('btn-danger', liveRunning);
     btn.classList.toggle('btn-primary', !liveRunning);
+    if (Array.isArray(state.bots) && window.__isOwner) renderBotList(state.bots);
   }
 
   function initLive() {
@@ -1667,19 +1849,24 @@ $('#btnPermEveryone').addEventListener('click', function () {
 
     async function doctorRun(problem) {
       const out = $('#doctorReport');
-      out.textContent = '⏳ جاري الفحص والإصلاح...';
+      out.textContent = '⏳ جاري الفحص والتنفيذ...';
       try {
         const r = await api('/api/doctor', { problem: problem || '' });
-        const lines = ['🩺 تقرير الطبيب الذكي', '──────────────────────────────'];
+        const lines = [r.smart ? '🪄 تنفيذ الفكرة فوراً' : '🩺 تقرير الطبيب الذكي', '──────────────────────────────'];
         if (r.report && r.report.length) r.report.forEach(function (l) { lines.push(l); });
+        else if (r.error) lines.push('❌ ' + r.error);
         else lines.push('✅ لم يتم العثور على مشكلة تحتاج إصلاحاً — الإعدادات سليمة.');
         lines.push('──────────────────────────────');
-        lines.push('البوت: ' + (r.connected ? 'متصل ✅' : 'غير متصل ⚠️'));
+        lines.push('البوت: ' + (r.connected ? 'متصل ✅' : (r.applied ? 'تُطبّقت الإعدادات حياً ✅' : 'غير متصل ⚠️')));
         out.textContent = lines.join('\n');
-        toast((r.fixes && r.fixes.length) ? ('✅ تم تطبيق ' + r.fixes.length + ' إصلاح') : '✅ الفحص مكتمل — كل شيء سليم');
-        if (window.__isOwner) { refreshRequests(); await reloadServerConfig(true); }
+        // تحديث config من السيرفر مباشرة قبل أي مزامنة كي لا نكتب فوق ما أضافه السيرفر
+        if (r.state && r.state.config) applyServerStateConfig(r.state);
+        toast(r.applied ? ('✅ نُفّذ فوراً: ' + ((r.fixes && r.fixes[0]) || 'تم التحديث')) : ((r.fixes && r.fixes.length) ? ('✅ تم تطبيق ' + r.fixes.length + ' إصلاح') : '✅ الفحص مكتمل — كل شيء سليم'), !!r.error);
+        if (window.__isOwner && !r.state) { refreshRequests(); await reloadServerConfig(true); }
       } catch (e) { out.textContent = '❌ ' + e.message; toast(e.message, true); }
     }
+    initNamedDanceAndSmartUI();
+    initMultiBotUI();
 
     $('#btnDoctorRun').addEventListener('click', function () { doctorRun($('#doctorProblem').value); });
     $('#btnDoctorFull').addEventListener('click', function () { $('#doctorProblem').value = 'فحص شامل وإصلاح كل المشاكل'; doctorRun('فحص شامل'); });

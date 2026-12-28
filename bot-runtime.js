@@ -339,8 +339,31 @@
           if (Array.isArray(list)) list.forEach(function (e) { if (e && e.id && e.duration) map[e.id] = Number(e.duration); });
         }
       } catch (e) {}
+      try {
+        if (typeof require === 'function') {
+          const free = require('./free-emotes.js');
+          if (free && Array.isArray(free.FREE_EMOTES)) free.FREE_EMOTES.forEach(function (e) { if (e && e.id && e.duration) map[e.id] = Number(e.duration); });
+        }
+      } catch (e) {}
       return map;
     })();
+
+    // القائمة البيضاء للإيموتات المجانية 100% (مُتحقّق منها من webapi.highrise.game)
+    const FREE_API = (function () {
+      try {
+        if (typeof require === 'function') return require('./free-emotes.js');
+      } catch (e) {}
+      if (root && root.FREE_EMOTES_API) return root.FREE_EMOTES_API;
+      return {
+        isFreeEmote: function () { return false; },
+        isKnownNonFree: function () { return false; },
+        guardFreeEmote: function (id) { return id; },
+        pickFreeReplacement: function (seed) { return seed; }
+      };
+    })();
+    function guardDanceEmote(emoteId, seed) {
+      return FREE_API.guardFreeEmote(emoteId, seed || emoteId);
+    }
 
     // مقارنة الأمر كاملاً فقط (لا مطابقة داخل جملة!) مع دعم الأشكال المقلوبة وكلمة «ال»
     function canonStr(s) {
@@ -563,7 +586,14 @@
     function helpWordsList() {
       const base = wordList(settings.helpWords || '');
       ['اوامر', 'رماوا', 'أوامر', 'مساعدة', 'help', 'commands', 'قائمة الاوامر', 'menu'].forEach(function (w) {
-        if (base.indexOf(w) === -1) base.push(w);
+        if (base.indexOf(normalize(w)) === -1) base.push(normalize(w));
+      });
+      return base;
+    }
+    function danceListWordsList() {
+      const base = wordList(settings.danceListWords || '');
+      ['قائمة الرقصات', 'قائمة رقصات', 'قائمه الرقصات', 'قائمة الرقصه', 'رقصات', 'قائمة الرقصات المتواجدة', 'dance list', 'dances list', 'dances'].forEach(function (w) {
+        if (base.indexOf(normalize(w)) === -1) base.push(normalize(w));
       });
       return base;
     }
@@ -573,6 +603,7 @@
       // 0) توقف — أعلى أولوية، فقط كأمر مستقل
       if (matchWhole(text, stopWordsList())) return { kind: 'stop', sensitive: false };
       if (matchWhole(text, helpWordsList())) return { kind: 'help', sensitive: false };
+      if (matchWhole(text, danceListWordsList())) return { kind: 'danceList', sensitive: false };
 
       // 1) جلب / ارجاع / ضرب — ككلمة أمر وحدة أو متبوعة باسم اللاعب فقط
       const actCands = splitActionCandidates(text);
@@ -704,7 +735,7 @@
       const vipDests = destinations.filter(function (d) { return d.enabled !== false && d.access === 'vip'; });
       lines.push('⏹ توقف (أو 0) لإيقاف الرقصة');
       if (moveCfg.enabled !== false) lines.push('↕ فوق · تحت');
-      lines.push('💃 الرقص: اكتب الرقم (1-' + dances.filter(function(d){return d.enabled!==false;}).length + ') أو رقصة <الاسم>');
+      lines.push('💃 الرقص: اكتب الرقم أو اسم الرقصة مباشرة، واكتب «قائمة الرقصات» لعرض جميع الرقصات بأرقامها');
       if (pubDests.length) lines.push('📍 الأماكن: ' + pubDests.map(function (d) { return wordList(d.words)[0] || d.name; }).join(' · '));
       const actionBits = [];
       [['fetch', '<الاسم>'], ['return', '[الاسم]'], ['hit', '<الاسم>']].forEach(function (pair) {
@@ -717,9 +748,9 @@
       if (actionBits.length) lines.push('🎯 أوامر اللاعبين: ' + actionBits.join(' · '));
       if (vipDests.length && role !== 'member') lines.push('⭐ VIP: ' + vipDests.map(function (d) { return wordList(d.words)[0] || d.name; }).join(' · '));
       if (role === 'admin' || role === 'owner') {
-        lines.push('🛠 مشرف: ضع انتقال <اسم> هنا · اضف vip <اسم> · ازل vip <اسم> · قائمة vip · حذف انتقال <اسم>');
+        lines.push('🛠 مشرف: اضف مميز <اسم> (add vip) · ازل مميز <اسم> (remove vip) · قائمة مميزين (vips) · اضف انتقال <اسم> هنا');
       }
-      if (role === 'owner') lines.push('👑 مالك: اضف مشرف <اسم> · ازل مشرف <اسم> · قائمة المشرفين');
+      if (role === 'owner') lines.push('👑 مالك: اضف ادمن <اسم> (add admin) · ازل ادمن <اسم> · قائمة ادمن');
       return lines.join('\n');
     }
 
@@ -797,26 +828,45 @@
     }
 
     function emoteDurationMs(emoteId) {
-      const sec = EMOTE_DURATIONS[emoteId] || 0;
-      if (sec >= 2.5) return Math.max(2300, Math.round(sec * 1000 - 250));
       const custom = Number(settings.danceRepeatMs);
-      return Number.isFinite(custom) && custom >= 2000 ? custom : 8000;
+      if (Number.isFinite(custom) && custom >= 1000) return Math.round(custom);
+      const sec = Number(EMOTE_DURATIONS[emoteId]) || 0;
+      // مدة الحركة الحقيقية بالكامل + هامش 150ms حتى لا تقطع الإيموت في منتصفها ولا تتوقف أبداً
+      if (sec >= 0.8) return Math.max(1100, Math.round(sec * 1000) + 150);
+      return 3200;
     }
 
-    function startDanceLoop(emoteId, userId) {
+    function startDanceLoop(emoteId, userId, opts) {
       if (!emoteId || !userId) return;
+      const o = (typeof opts === 'string') ? { danceId: opts } : (opts || {});
+      const seed = o.seed || o.danceId || String(emoteId);
+      const safeId = guardDanceEmote(emoteId, seed);
+      if (safeId !== emoteId && !o.custom) {
+        const def0 = dances.find(function (d) { return (d.id || '') === o.danceId || d.emoteId === emoteId; });
+        if (def0) {
+          def0.emoteId = safeId;
+          refreshCommands();
+          persistConfig();
+          log('⛔→✅ استُبدلت رقصة غير مجانية بمجانية تلقائياً:', emoteId, '→', safeId, '(' + (def0.name || def0.words) + ')');
+        }
+      }
       stopDanceLoop(userId);
-      playEmote(emoteId, userId);
-      const period = emoteDurationMs(emoteId);
+      playEmote(safeId, userId);
+      const period = emoteDurationMs(safeId);
       const gen = (loopGeneration++);
-      danceLoops.set(userId, { timer: null, emoteId: String(emoteId), gen: gen, period: period });
+      danceLoops.set(userId, { timer: null, emoteId: safeId, seed: seed, danceId: o.danceId || '', custom: !!o.custom, gen: gen, period: period });
       function tick() {
         const cur = danceLoops.get(userId);
         if (!cur || cur.gen !== gen) return;
-        if (!ws || ws.readyState !== 1 || stopped) { danceLoops.delete(userId); return; }
-        const def = dances.find(function (d) { return d.emoteId === emoteId; });
-        if (def && def.enabled === false) { danceLoops.delete(userId); return; }
-        playEmote(emoteId, userId);
+        if (stopped) { danceLoops.delete(userId); return; }
+        if (!ws || ws.readyState !== 1) { cur.timer = setTimeout(tick, 2000); return; }
+        if (!cur.custom && cur.danceId) {
+          const def = dances.find(function (d) { return (d.id || '') === cur.danceId; });
+          if (def && def.enabled === false) { danceLoops.delete(userId); return; }
+        }
+        const sendId = guardDanceEmote(cur.emoteId, cur.seed || cur.danceId || cur.emoteId);
+        cur.emoteId = sendId;
+        playEmote(sendId, userId);
         cur.timer = setTimeout(tick, cur.period);
       }
       const rec = danceLoops.get(userId);
@@ -1149,7 +1199,7 @@
     function parseAdminCommand(user, text) {
       if (!isBotAdmin(user)) return null;
       const clean = cleanRaw(text).trim();
-      const variants = [clean, clean.split(/\s+/).reverse().join(' ')];
+      const variants = arabicVariants(clean);
       for (let vi = 0; vi < variants.length; vi++) {
         const res = parseAdminCommandOnce(user, variants[vi]);
         if (res) return res;
@@ -1158,9 +1208,14 @@
     }
 
     function parseAdminCommandOnce(user, text) {
-      const raw = String(text || '').trim();
-      const low = normalize(raw);
-      const m = function(re){ return raw.match(re); };
+      const low = normalize(String(text || '').trim());
+      if (!low) return null;
+      const m = function (re) { return low.match(re); };
+      const mOrig = function (re) { return String(text || '').match(re); };
+      const VIP_WORDS = '(?:vip|في\\s*اي\\s*بي|مميزين|مميز|تميز|premium)';
+      const ADD_WORDS = '(?:اضف|ضيف|اضافه|اضاف|تغيير|عين|بدل|add|give|make)';
+      const DEL_WORDS = '(?:ازل|احذف|حذف|شيل|ازاله|remove|del|delete|unvip)';
+      const ADM_WORDS = '(?:مشرفين|مشرف|ادمن|ادمنيه|مدير|admin|administrator|mod)';
 
       // cancel
       if (low === normalize('الغاء') || low === 'cancel') {
@@ -1176,7 +1231,7 @@
           destinations.push(dest); persistConfig(); pendingTeleport.delete(user.id);
           return { reply: '✅ تم حفظ انتقال عام "' + pending.name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') - أي شخص يكتب اسمه ينتقل', sensitive: true };
         }
-        if (/^(vip|خاص|في\s*اي\s*بي)$/i.test(low)) {
+        if (/^(vip|خاص|في\s*اي\s*بي|مميز)$/i.test(low)) {
           const dest = { id: 't' + Date.now().toString(36), name: pending.name, words: pending.name, x: pending.x, y: pending.y, z: pending.z, facing: pending.facing || 'FrontRight', reply: 'تم نقلك إلى ' + pending.name + ' ⭐', access: 'vip', enabled: true };
           destinations.push(dest); persistConfig(); pendingTeleport.delete(user.id);
           return { reply: '✅ تم حفظ انتقال VIP "' + pending.name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') - VIP + المشرفين + المالك فقط', sensitive: true };
@@ -1184,60 +1239,59 @@
       }
 
       // save teleport at current player position
-      let r = m(/^(?:ضع|سجل|حفظ|اضف|أضف)\s+(?:انتقال|نقطة|مكان)\s+(.+?)(?:\s+هنا)?\s*$/i);
+      let r = m(new RegExp('^(?:ضع|سجل|حفظ|اضف|ضيف|اضافه|add|save|set)\\s+(?:انتقال|نقطة|نقطه|مكان|tp|teleport)\\s+(\\S+)(?:\\s+هنا)?$', 'i'));
       if (r) {
-        const name = r[1].trim().replace(/\s+هنا$/,'').trim();
-        if (!name) return { reply: 'اكتب اسم المكان. مثال: ضع انتقال المسرح هنا', sensitive: true };
+        const name = r[1].trim();
         const pos = positions.get(user.id);
         if (!pos) { refreshPositions(true).catch(function(){}); return { reply: 'ما لقيت موقعك الآن. تحرك خطوة ثم أعد المحاولة.', sensitive: true }; }
         pendingTeleport.set(user.id, { name: name, x: pos.x, y: pos.y, z: pos.z, facing: pos.facing, ts: Date.now() });
         return { reply: '📍 تم التقاط موقع "' + name + '" (' + pos.x + ',' + pos.y + ',' + pos.z + '). هل تريده عام أم VIP؟ اكتب: عام أو VIP (أو الغاء)', sensitive: true };
       }
 
-      // VIP management
-      r = m(/^(?:اضف|أضف|ضيف)\s+(?:vip|في\s*اي\s*بي)\s+(.+)$/i);
+      // VIP management — عربي بدون همزات + مرادفات «مميز» + إنجليزي، والاسم توكن واحد فقط (\S+)
+      r = m(new RegExp('^' + ADD_WORDS + '\\s+' + VIP_WORDS + '\\s+(\\S+)$', 'i'));
       if (r) {
-        const name = r[1].trim().replace(/^[@#]/,'');
+        const name = ((mOrig(new RegExp(VIP_WORDS + '\\s+(\\S+)$', 'i')) || r)[1]).trim().replace(/^[@#]/, '');
         settings.vipUsers = Array.isArray(settings.vipUsers) ? settings.vipUsers : [];
         const ok = addUniqueName(settings.vipUsers, name); persistConfig();
         return { reply: ok ? ('⭐ تمت إضافة ' + name + ' إلى VIP (انتقالات VIP فقط)') : (name + ' موجود بالفعل في VIP'), sensitive: true };
       }
-      r = m(/^(?:ازل|احذف|حذف|شيل|remove)\s+(?:vip|في\s*اي\s*بي)\s+(.+)$/i);
+      r = m(new RegExp('^' + DEL_WORDS + '\\s+' + VIP_WORDS + '\\s+(\\S+)$', 'i'));
       if (r) {
-        const name = r[1].trim().replace(/^[@#]/,'');
+        const name = ((mOrig(new RegExp(VIP_WORDS + '\\s+(\\S+)$', 'i')) || r)[1]).trim().replace(/^[@#]/, '');
         settings.vipUsers = Array.isArray(settings.vipUsers) ? settings.vipUsers : [];
         const ok = removeName(settings.vipUsers, name); persistConfig();
         return { reply: ok ? ('🗑️ تمت إزالة ' + name + ' من VIP') : (name + ' غير موجود في VIP'), sensitive: true };
       }
-      if (/^(?:قائمة\s+)?vip$|^(?:عرض|اعرض)\s+vip$/i.test(low)) {
+      if (/^(?:قائمة|عرض|اعرض|list|show)?\s*(?:vip|في\s*اي\s*بي|مميزين|مميز|vips)(?:\s+list)?$/.test(low)) {
         const list = Array.isArray(settings.vipUsers) ? settings.vipUsers : [];
         return { reply: list.length ? ('⭐ VIP (' + list.length + '): ' + list.join('، ')) : 'قائمة VIP فارغة', sensitive: true };
       }
 
       // bot admins management (owner only)
-      r = m(/^(?:اضف|أضف|ضيف)\s+(?:مشرف|ادمن|admin)\s+(.+)$/i);
+      r = m(new RegExp('^' + ADD_WORDS + '\\s+' + ADM_WORDS + '\\s+(\\S+)$', 'i'));
       if (r) {
-        if (!isOwnerUser(user)) return { reply: 'فقط المالك يقدر يضيف مشرفين', sensitive: true };
-        const name = r[1].trim().replace(/^[@#]/,'');
+        if (!isOwnerUser(user) && !user._panel) return { reply: 'فقط المالك يقدر يضيف مشرفين', sensitive: true };
+        const name = ((mOrig(new RegExp(ADM_WORDS + '\\s+(\\S+)$', 'i')) || r)[1]).trim().replace(/^[@#]/, '');
         settings.botAdmins = Array.isArray(settings.botAdmins) ? settings.botAdmins : [];
         const ok = addUniqueName(settings.botAdmins, name); persistConfig();
         return { reply: ok ? ('🛡️ تمت إضافة ' + name + ' كمشرف تحكم بالبوت') : (name + ' موجود بالفعل'), sensitive: true };
       }
-      r = m(/^(?:ازل|احذف|حذف|شيل|remove)\s+(?:مشرف|ادمن|admin)\s+(.+)$/i);
+      r = m(new RegExp('^' + DEL_WORDS + '\\s+' + ADM_WORDS + '\\s+(\\S+)$', 'i'));
       if (r) {
-        if (!isOwnerUser(user)) return { reply: 'فقط المالك يقدر يحذف مشرفين', sensitive: true };
-        const name = r[1].trim().replace(/^[@#]/,'');
+        if (!isOwnerUser(user) && !user._panel) return { reply: 'فقط المالك يقدر يحذف مشرفين', sensitive: true };
+        const name = ((mOrig(new RegExp(ADM_WORDS + '\\s+(\\S+)$', 'i')) || r)[1]).trim().replace(/^[@#]/, '');
         settings.botAdmins = Array.isArray(settings.botAdmins) ? settings.botAdmins : [];
         const ok = removeName(settings.botAdmins, name); persistConfig();
         return { reply: ok ? ('🗑️ تمت إزالة ' + name + ' من المشرفين') : (name + ' غير موجود'), sensitive: true };
       }
-      if (/^(?:قائمة\s+)?(?:المشرفين|admins?)$/i.test(low)) {
+      if (/^(?:قائمة|list|show)?\s*(?:المشرفين|الادمن|الادمنيه|المديرين|admins?|mods?)(?:\s+list)?$/.test(low)) {
         const list = Array.isArray(settings.botAdmins) ? settings.botAdmins : [];
         return { reply: list.length ? ('🛡️ المشرفين (' + list.length + '): ' + list.join('، ')) : 'لا يوجد مشرفون (المالك فقط)', sensitive: true };
       }
 
       // delete teleport
-      r = m(/^(?:حذف|ازل|احذف)\s+(?:انتقال|مكان)\s+(.+)$/i);
+      r = m(/^(?:حذف|ازل|احذف|remove|del|delete)\s+(?:انتقال|مكان|نقطة|نقطه|tp|teleport)\s+(\S+)$/i);
       if (r) {
         const name = normalize(r[1].trim());
         const i = destinations.findIndex(function (d) { return normalize(d.name) === name || wordList(d.words).indexOf(name) !== -1; });
@@ -1247,7 +1301,7 @@
       }
 
       // list teleports
-      if (/^(?:قائمة\s+)?(?:الانتقالات|الاماكن|المواقع)$/i.test(low)) {
+      if (/^(?:قائمة|list|show)?\s*(?:الانتقالات|الاماكن|المواقع|teleports?|tps?|spots?)(?:\s+list)?$/.test(low)) {
         const pubs = destinations.filter(function(d){return d.enabled!==false && (d.access||'public')!=='vip';}).map(function(d){return d.name;});
         const vips = destinations.filter(function(d){return d.enabled!==false && d.access==='vip';}).map(function(d){return d.name;});
         return { reply: ('📍 عام: ' + (pubs.join('، ')||'—') + ' | ⭐ VIP: ' + (vips.join('، ')||'—')).slice(0,240), sensitive: true };
@@ -1276,8 +1330,8 @@
       // أوقف أي رقصة فور استلام كلمة توقف — قبل التبريد الزمني وقبل أي أمر آخر
       const strictStop = matchWhole(text, stopWordsList());
 
-      // أوامر الإدارة داخل اللعبة (للمالك/المشرفين فقط)
-      if (!strictStop && !isPanel && isBotAdmin(user) && !matchWhole(text, helpWordsList())) {
+      // أوامر الإدارة داخل اللعبة أو من اللوحة (للمالك/المشرفين فقط)
+      if (!strictStop && isBotAdmin(user) && !matchWhole(text, helpWordsList()) && !matchWhole(text, danceListWordsList())) {
         const adminRes = parseAdminCommand(user, text);
         if (adminRes) {
           log('🛠 أمر إدارة من ' + (user.username || user.id) + ': ' + text);
@@ -1287,8 +1341,8 @@
         }
       }
 
-      // التبريد الزمني القصير فقط (لا يؤخر التوقف ولا لوحة التحكم)
-      if (!strictStop && !isPanel) {
+      // التبريد الزمني القصير فقط (لا يؤخر التوقف ولا «قائمة الرقصات» ولا لوحة التحكم)
+      if (!strictStop && !isPanel && !matchWhole(text, danceListWordsList())) {
         const cooldownMs = Math.max(0, Math.min(1500, Number(settings.cooldownMs != null ? settings.cooldownMs : 250)));
         const now = Date.now();
         const last = cooldowns.get(user.id) || 0;
@@ -1336,8 +1390,30 @@
           return;
         }
 
+        if (cmd.kind === 'danceList') {
+          const canSee = function (d) {
+            if (d.enabled === false) return false;
+            if (isPanel || isVipUser(user)) return true;
+            return (d.access || 'public') !== 'vip' && (d.access || 'public') !== 'owner';
+          };
+          const active = dances.filter(canSee);
+          const lines = ['💃 قائمة الرقصات المتاحة (' + active.length + ') — اكتب الرقم أو الاسم وحدَه للتكرار، واكتب «توقف» للإيقاف:'];
+          active.forEach(function (d) {
+            const n = String(d.words || '').split(/[،,]/)[0].trim();
+            const label = n ? ('#' + n) : (String(d.words || '').split(/[،,]/)[0].trim() || wordList(d.words)[0] || d.name || '');
+            const tag = (d.access === 'vip' || d.access === 'owner') ? ' ⭐' : '';
+            lines.push(label + ' ' + (d.name || d.emoteId || '') + tag);
+          });
+          const txt = lines.join('\n');
+          // للاعب تُرسل القائمة في الخاص (Whisper) كي لا تُغرق شات الروم، ولوحة التحكم تراها في شات الروم والسجل
+          sendChat(txt, isPanel ? null : user.id);
+          log('📋 أُرسلت قائمة الرقصات (' + active.length + ' رقصة) إلى ' + (user.username || user.id));
+          return;
+        }
+
         if (cmd.kind === 'dance') {
-          startDanceLoop(cmd.ref.emoteId, user.id);
+          const seed = cmd.ref.id || String(cmd.ref.words || '').split(/[،,]/)[0].trim() || cmd.ref.emoteId;
+          startDanceLoop(cmd.ref.emoteId, user.id, { danceId: seed, seed: seed });
           if (cmd.ref.reply) reply(cmd.ref.reply, user, cmd.ref.sensitive === true);
           return;
         }
@@ -1379,7 +1455,11 @@
 
         if (cmd.kind === 'custom') {
           const c = cmd.ref;
-          if (c.emoteId) { stopDanceLoop(user.id); playEmote(c.emoteId, user.id); }
+          // الرقصات المسماة المخصصة تتكرر باستمرار حتى «توقف» (ما لم يُحدّد loop:false صراحةً)
+          if (c.emoteId) {
+            if (c.loop === false) { stopDanceLoop(user.id); playEmote(guardDanceEmote(c.emoteId, c.id || c.words), user.id); }
+            else startDanceLoop(c.emoteId, user.id, { custom: true, seed: c.id || c.words || c.emoteId });
+          }
           if (c.reaction) react(user.id, c.reaction);
           if (c.roomId) send({ _type: 'MoveUserToRoomRequest', user_id: user.id, room_id: c.roomId });
           if (c.x !== undefined && c.x !== '' && c.y !== undefined && c.y !== '' && c.z !== undefined && c.z !== '') {
@@ -1452,7 +1532,7 @@
           const errText = String(data.message || data.error || '');
           log('رسالة خطأ من Highrise:', (errText || JSON.stringify(data).slice(0, 200)) + (data.rid ? ' [rid=' + data.rid + ']' : ' [بدون rid — السيرفر يغلق الجلسة]'));
           if (/not free|owned by target/i.test(errText)) {
-            // نحدد الرقصة التي أُرسلت فعلاً في آخر ثوانٍ (الأقرب زمناً لخطأ Highrise)
+            // رقصة مدفوعة/غير مملوكة للاعب: لا نوقف الحلقة ولا نعطّل الرقصة أبداً — نستبدلها بمجانية فوراً
             let badId = data.emote_id || '';
             let targetUser = null;
             if (!badId) {
@@ -1463,19 +1543,27 @@
               });
             }
             if (badId) {
-              let isLoop = false;
-              danceLoops.forEach(function (l, uid) { if (l.emoteId === badId) { stopDanceLoop(uid); isLoop = true; } });
+              let changed = false;
+              const replaceId = FREE_API.pickFreeReplacement(badId, badId);
               const bad = dances.find(function (d) { return d.emoteId === badId; });
-              if (bad && bad.enabled !== false && isLoop) {
-                bad.enabled = false;
+              if (bad) {
+                bad.emoteId = replaceId;
+                changed = true;
+                log('⛔ استُبدلت رقصة مدفوعة برقصة مجانية تلقائياً دون إيقاف:', bad.name || bad.words, badId, '→', replaceId);
+              }
+              danceLoops.forEach(function (l, uid) {
+                if (l.emoteId === badId) {
+                  l.emoteId = replaceId;
+                  l.seed = (bad && bad.id) || l.seed || badId;
+                  l.period = emoteDurationMs(replaceId);
+                  changed = true;
+                }
+              });
+              if (changed) {
                 refreshCommands();
                 persistConfig();
-                log('⛔ تعطيل رقصة غير متاحة:', bad.name || badId, badId);
-              }
-              const nowW = Date.now();
-              if (targetUser && targetUser !== botUserId && nowW - lastWarnAt > 15000) {
-                lastWarnAt = nowW;
-                sendChat('⚠️ هذه الرقصة غير متاحة مجاناً في Highrise، جرّب رقصة أخرى ✨', targetUser);
+              } else {
+                log('⛔ تجاهل رقصة غير مجانية دون إيقاف أي حلقة:', badId, '→', replaceId);
               }
             }
           }
@@ -1672,6 +1760,8 @@
       },
       sendChat: sendChat,
       playEmote: playEmote,
+      startDanceLoop: startDanceLoop,
+      stopDanceForUser: stopDanceForUser,
       teleport: teleport,
       getRoomUsers: getRoomUsers,
       refreshPositions: refreshPositions,

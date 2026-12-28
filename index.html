@@ -40,6 +40,8 @@
       <button class="nav-item" data-tab="autodeploy"><span>🌐</span> التشغيل شبه الدائم</button>
       <button class="nav-item" data-tab="simulator"><span>🧪</span> محاكي الاختبار</button>
       <button class="nav-item owner-only" data-tab="catalog" hidden><span>📚</span> كل الأوامر</button>
+      <button class="nav-item owner-only" data-tab="smartadd" hidden><span>🪄</span> صانع الأوامر</button>
+      <button class="nav-item owner-only" data-tab="multibot" hidden><span>🤖</span> عدة بوتات <em id="navBotCount">1</em></button>
       <button class="nav-item owner-only" data-tab="doctor" hidden><span>🩺</span> الطبيب الذكي</button>
       <button class="nav-item" data-tab="export"><span>📦</span> تصدير وتشغيل البوت</button>
     </nav>
@@ -208,6 +210,38 @@
 
     <!-- ---------- تبويب: أزرار الرقصات ---------- -->
     <section class="tab-panel" id="tab-dances">
+      <div class="card" id="namedDanceCard" style="border:1px solid rgba(255,196,87,.45)">
+        <div class="card-head">
+          <h2>🎯 إضافة رقصة باسمك الخاص (تتكرر بلا توقف)</h2>
+          <span class="badge badge-green">مجانية 100% · مكررة دائماً</span>
+        </div>
+        <p class="section-desc">اكتب اسماً أو كلمة واحدة تكتبها في الروم <strong>وحدها</strong> (مثل <code>كيكي</code> أو <code>نوم سعيد</code> بدون مسافات)، واختر الرقصة التي تؤديها. ستتكرر الرقصة باستمرار ولا تتوقف إلا عند كتابة <code>توقف</code> — وليس 5 أو 10 ثوانٍ ثم تتوقف.</p>
+        <div class="form-grid-3">
+          <div class="form-row">
+            <label>الاسم / الكلمة في الروم *</label>
+            <input type="text" id="namedDanceWord" placeholder="مثال: كيكي، فرح، نوم2" />
+            <small class="field-help">كلمة واحدة بلا مسافات، وتُكتب وحدها في الشات</small>
+          </div>
+          <div class="form-row">
+            <label>اختر الرقصة الأساسية</label>
+            <select id="namedDanceEmote"></select>
+            <small class="field-help">كل الخيارات مجانية 100% ومضمونة لكل اللاعبين</small>
+          </div>
+          <div class="form-row">
+            <label>رقم إضافي اختياري + الصلاحية</label>
+            <div style="display:flex;gap:8px">
+              <input type="text" id="namedDanceNumber" placeholder="رقم جديد (اختياري)" style="flex:1" />
+              <select id="namedDanceAccess" style="max-width:130px"><option value="public">عام</option><option value="vip">VIP</option></select>
+            </div>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="btnAddNamedDance">➕ إضافة وتشغيل فوري</button>
+          <button class="btn btn-soft" id="btnFixPaidDances">🧹 تحويل أي رقصات مدفوعة إلى مجانية</button>
+        </div>
+        <div id="namedDanceList" style="margin-top:12px"></div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <h2>💃 أزرار الرقصات</h2>
@@ -564,22 +598,71 @@
       </div>
     </section>
 
+    <!-- ---------- تبويب: صانع الأوامر (للمالك فقط) ---------- -->
+    <section class="tab-panel owner-only" id="tab-smartadd" hidden>
+      <div class="card">
+        <div class="card-head"><h2>🪄 صانع الأوامر — اكتب الفكرة بأي صيغة وأنفّذها فوراً</h2><span class="badge badge-green">للمالك فقط</span></div>
+        <p class="section-desc">اكتب الفكرة بكلامك الطبيعي (عربي أو إنجليزي، حتى لو مقلوبة الحروف) وسأفهمها وأضيفها للبوت مباشرة دون إعادة تشغيل أو قطع اتصال. كل الرقصات المضافة <strong>مكررة باستمرار</strong> حتى تكتب <code>توقف</code>.</p>
+        <label class="field"><span>الفكرة بأي صيغة</span><textarea id="smartIdea" rows="4" placeholder="مثال: ضيف رقصة اسمها كيكي من رقصة 1&#10;أو: ضيف امر سلام يقول وعليكم السلام&#10;أو: خلي رقصة 14 نوم&#10;أو: ضيف مرادف انجليزي add vip لأمر مميز"></textarea></label>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="btnSmartRun">🚀 نفّذ الفكرة فوراً</button>
+          <button class="btn btn-soft" id="btnSmartClear">مسح</button>
+        </div>
+        <div class="hint-box">
+          <strong>أمثلة جاهزة (اضغط لتعبئتها):</strong><br/>
+          <button class="btn btn-soft" data-smart="ضيف رقصة اسمها كيكي من رقصة 1">رقصة باسم كيكي مكررة</button>
+          <button class="btn btn-soft" data-smart="ضيف رقصة اسمها فرح بإيموت dance-macarena">رقصة باسم فرح</button>
+          <button class="btn btn-soft" data-smart="ضيف امر سلام يقول وعليكم السلام">أمر رد «سلام»</button>
+          <button class="btn btn-soft" data-smart="ضيف امر ترحيب يرحب باللاعبين">أمر ترحيب</button>
+          <button class="btn btn-soft" data-smart="خلي رقصة نوم رقم 14">تعديل رقصة 14 للنوم</button>
+          <button class="btn btn-soft" data-smart="اضف مرادف add vip لأمر مميز">مرادف إنجليزي لـ VIP</button>
+          <button class="btn btn-soft" data-smart="احذف رقصة 250">حذف رقصة 250</button>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><h2>✅ نتيجة التنفيذ</h2></div>
+        <pre class="code-box" id="smartResult" style="white-space:pre-wrap;line-height:1.9">اكتب فكرتك بالأعلى ثم اضغط «نفّذ الفكرة فوراً».</pre>
+      </div>
+    </section>
+
+    <!-- ---------- تبويب: عدة بوتات (للمالك فقط) ---------- -->
+    <section class="tab-panel owner-only" id="tab-multibot" hidden>
+      <div class="card">
+        <div class="card-head"><h2>🤖 إضافة بوتات متعددة تعمل معاً في نفس الموقع</h2><span class="badge badge-green">للمالك فقط</span></div>
+        <p class="section-desc">أضف أي عدد من البوتات (حتى 12 بوتاً إضافياً) بتوكن/Room ID خاص بكل بوت، وكلها تعمل في وقت واحد وتستخدم نفس الأوامر والرقصات التي تضبطها في اللوحة. <strong>أنت وحدك المالك</strong> الذي يرى هذا التبويب ويتحكم بكل البوتات.</p>
+        <div class="form-grid-3">
+          <div class="form-row"><label>اسم البوت *</label><input type="text" id="newBotName" placeholder="مثال: بوت الغرفة 2" /></div>
+          <div class="form-row"><label>API Token *</label><input type="password" id="newBotToken" placeholder="Highrise Bot API Token" autocomplete="off" /></div>
+          <div class="form-row"><label>Room ID *</label><input type="text" id="newBotRoom" placeholder="Room ID للغرفة" autocomplete="off" /></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="btnAddBot">➕ إضافة وتشغيل البوت فوراً</button>
+          <button class="btn btn-soft" id="btnRefreshBots">🔄 تحديث الحالة</button>
+        </div>
+        <div class="hint-box">للاستمرار الدائم بعد إعادة نشر Render: ضع قائمة البوتات في متغير البيئة <code>HIGHRISE_BOTS</code> بصيغة JSON (تُعرض جاهزة في زر «نسخ إعدادات Render» أدناه). التوكنات لا تُرفع إلى GitHub أبداً.</div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><h2>📋 البوتات الحالية</h2><button class="btn btn-soft btn-sm" id="btnCopyBotEnv">📋 نسخ إعدادات Render</button></div>
+        <div id="botListBox"></div>
+      </div>
+    </section>
+
     <!-- ---------- تبويب: الطبيب الذكي (للمالك فقط) ---------- -->
     <section class="tab-panel owner-only" id="tab-doctor" hidden>
       <div class="card">
-        <div class="card-head"><h2>🩺 الطبيب الذكي — اكتب المشكلة وأنا أصلحها</h2><span class="badge badge-green">للمالك فقط</span></div>
-        <p class="section-desc">اكتب أي مشكلة بأي صيغة (عربية، إنجليزية، أو حتى مقلوبة) وسأفحص البوت والإعدادات والسجلات وأطبّق الإصلاح المناسب فوراً دون إعادة اتصال.</p>
-        <label class="field"><span>ما المشكلة؟</span><textarea id="doctorProblem" rows="3" placeholder="مثال: البوت ما يتفاعل معي، توقف ما يشتغل، الرقصات ما تشتغل، روح ما ينقلني، ما رحب باللاعبين..."></textarea></label>
+        <div class="card-head"><h2>🩺 الطبيب الذكي — اكتب المشكلة أو اطلب إضافة أمر وأنفّذ فوراً</h2><span class="badge badge-green">للمالك فقط</span></div>
+        <p class="section-desc">اكتب أي مشكلة بأي صيغة (عربية، إنجليزية، أو حتى مقلوبة) فأفحصها وأصلحها، <strong>أو اكتب «ضيف أمر كذا» / «ضيف رقصة باسم كذا»</strong> فيُضاف ويُطبّق تلقائياً فوراً دون الحاجة للرجوع للوكيل.</p>
+        <label class="field"><span>ما المشكلة أو الفكرة؟</span><textarea id="doctorProblem" rows="3" placeholder="مثال: ضيف امر سلام يقول وعليكم السلام · ضيف رقصة اسمها كيكي من رقصة 1 · البوت ما يتفاعل معي · توقف ما يشتغل"></textarea></label>
         <div class="form-actions">
-          <button class="btn btn-primary" id="btnDoctorRun">🔍 شخّص وأصلح الآن</button>
+          <button class="btn btn-primary" id="btnDoctorRun">🔍 نفّذ / شخّص الآن</button>
           <button class="btn btn-soft" id="btnDoctorFull">فحص شامل لكل شيء</button>
           <button class="btn btn-soft" id="btnDoctorRestart">⚡ إعادة تشغيل البوت</button>
         </div>
-        <div class="hint-box">أزرار سريعة: <button class="btn btn-soft" data-doc="لا يتفاعل معي بالعربية وتوقف واوامر ما تشتغل">إصلاح التفاعل العربي</button> <button class="btn btn-soft" data-doc="الرقصات لا تشتغل والانتقال لا ينقلني">إصلاح الرقصات والانتقال</button> <button class="btn btn-soft" data-doc="لا يرحب باللاعبين عند الدخول">إصلاح الترحيب</button></div>
+        <div class="hint-box">أزرار سريعة: <button class="btn btn-soft" data-doc="ضيف رقصة اسمها كيكي من رقصة 1">ضيف رقصة مكررة</button> <button class="btn btn-soft" data-doc="ضيف امر سلام يقول وعليكم السلام">ضيف امر رد</button> <button class="btn btn-soft" data-doc="لا يتفاعل معي بالعربية وتوقف واوامر ما تشتغل">إصلاح التفاعل العربي</button> <button class="btn btn-soft" data-doc="الرقصات لا تشتغل والانتقال لا ينقلني">إصلاح الرقصات والانتقال</button> <button class="btn btn-soft" data-doc="لا يرحب باللاعبين عند الدخول">إصلاح الترحيب</button></div>
       </div>
       <div class="card" style="margin-top:16px">
         <div class="card-head"><h2>📋 تقرير التشخيص والإصلاح</h2></div>
-        <pre class="code-box" id="doctorReport" style="white-space:pre-wrap;line-height:1.9">اكتب مشكلتك بالأعلى ثم اضغط «شخّص وأصلح الآن».</pre>
+        <pre class="code-box" id="doctorReport" style="white-space:pre-wrap;line-height:1.9">اكتب مشكلتك أو فكرتك بالأعلى ثم اضغط «نفّذ / شخّص الآن».</pre>
       </div>
     </section>
 
@@ -681,7 +764,9 @@
 <datalist id="emoteIdList"></datalist>
 
 <script src="emotes.js"></script>
+<script src="free-emotes.js"></script>
 <script src="config-default.js"></script>
+<script src="command-gen.js"></script>
 <script src="bot-runtime.js"></script>
 <script src="app.js"></script>
 </body>
