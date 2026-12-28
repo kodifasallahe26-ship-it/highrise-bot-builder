@@ -316,13 +316,18 @@
         }
       });
     }
+    let nextChatSlotAt = 0;
     function sendChat(text, userId) {
       if (!text) return;
-      splitMessage(String(text), 245).forEach(function (chunk, idx) {
+      splitMessage(String(text), 245).forEach(function (chunk) {
         const payload = { _type: 'ChatRequest', message: chunk };
-        if (userId) payload.whisper_target_id = userId;
-        if (idx === 0) send(payload);
-        else setTimeout(function () { send(payload); }, idx * 320);
+        if (userId) payload.whisper_target_id = String(userId);
+        const now = Date.now();
+        const when = Math.max(now, nextChatSlotAt);
+        nextChatSlotAt = when + 180;
+        const delay = Math.max(0, when - now);
+        if (delay === 0) send(payload);
+        else setTimeout(function () { send(payload); }, delay);
       });
     }
     // مدد الإيموتات الحقيقية من كتالوج Highrise لضمان تكرار الرقصة دون قطعها في منتصفها
@@ -500,7 +505,7 @@
           if (/^\d+$/.test(ws[j]) && String(Number(ws[j])) === target) return danceList[i];
         }
       }
-      return danceList[Number(numStr) - 1] || null;
+      return null; // لا نختار بالموقع في القائمة — الرقم يطابق الكلمة الرقمية المكتوبة فقط
     }
 
     function dancePoolWords() {
@@ -856,9 +861,12 @@
       });
     }
 
+    const VALID_REACTIONS = ['clap', 'heart', 'thumbs', 'wave', 'wink'];
     function react(userId, reaction) {
-      if (!userId || !reaction) return;
-      return send({ _type: 'ReactionRequest', user_id: userId, reaction: String(reaction) });
+      if (!userId || !reaction) return false;
+      let r = String(reaction || '').trim().toLowerCase();
+      if (VALID_REACTIONS.indexOf(r) === -1) r = 'wave';
+      return send({ _type: 'ReactionRequest', target_user_id: String(userId), reaction: r });
     }
 
     // ===== جلب مواقع اللاعبين بدون مهلة مزعجة وبدون إغراق Highrise بالطلبات =====
@@ -1314,12 +1322,7 @@
 
         if (cmd.kind === 'help') {
           const txt = helpText(user);
-          const chunks = splitMessage(txt, 245);
-          chunks.forEach(function (chunk, idx) {
-            const delay = idx * 320;
-            if (delay === 0) sendChat(chunk, null); // دائماً في شات الروم كي يراه الجميع فوراً
-            else setTimeout(function () { sendChat(chunk, null); }, delay);
-          });
+          sendChat(txt, null); // في شات الروم عبر قائمة الإرسال المنتظمة دون قص
           return;
         }
 
@@ -1437,7 +1440,7 @@
           break;
         case 'Error': {
           const errText = String(data.message || data.error || '');
-          log('رسالة خطأ من Highrise:', errText || JSON.stringify(data).slice(0, 200));
+          log('رسالة خطأ من Highrise:', (errText || JSON.stringify(data).slice(0, 200)) + (data.rid ? ' [rid=' + data.rid + ']' : ' [بدون rid — السيرفر يغلق الجلسة]'));
           if (/not free|owned by target/i.test(errText)) {
             // نحدد الرقصة التي أُرسلت فعلاً في آخر ثوانٍ (الأقرب زمناً لخطأ Highrise)
             let badId = data.emote_id || '';
@@ -1466,12 +1469,31 @@
               }
             }
           }
-          // إعادة الاتصال تتم عبر onclose تلقائياً لكل الأخطاء غير القاتلة (بما فيها Multilogin المؤقت)
-          const isFatal = FATAL_MESSAGES.indexOf(errText) !== -1;
-          if (isFatal || data.do_not_reconnect === true) {
+          const isFatal = FATAL_MESSAGES.some(function (m) { return errText.indexOf(m) !== -1; });
+          if (isFatal) {
             stopped = true;
             cleanup();
-            if (isFatal) notifyStatus();
+            log('⛔ خطأ قاتل في التوكن أو الروم: ' + errText + ' — توقف الاتصال حتى يتم تصحيح البيانات');
+            notifyStatus();
+            break;
+          }
+          // أخطاء عامة بدون rid أو أوامر إنهاء جلسة من Highrise: السيرفر يغلق الاتصال -> إعادة اتصال مضمونة ولا نبقى ميتين أبداً
+          if (data.do_not_reconnect === true) {
+            const isMulti = /multilogin|multiple|already connected/i.test(errText);
+            cleanup();
+            notifyStatus();
+            if (isMulti) {
+              log('⚠️ دخول من جهاز آخر بنفس التوكن (Multilogin) — سأحاول العودة بعد 20 ثانية');
+              scheduleReconnect(20000);
+            } else {
+              log('⚠️ Highrise أنهت الجلسة (' + errText + ') — إعادة اتصال تلقائية خلال 4 ثوانٍ');
+              scheduleReconnect(4000);
+            }
+          } else if (!data.rid) {
+            // خطأ غير مرتبط بطلب محدد (مثل Error while reading) — Highrise تقطع الاتصال بعده، نعيد الاتصال فوراً
+            cleanup();
+            notifyStatus();
+            scheduleReconnect(2000);
           }
           break;
         }
@@ -1537,13 +1559,14 @@
             if (gen !== connGeneration || stopped) return;
             if (!ws || sock.readyState !== 1) return;
             const now = Date.now();
-            if (now - lastPongAt < 45000 && now - lastFrameAt < 45000) {
-              try { if (typeof sock.ping === 'function') sock.ping(); } catch (e) {}
-              return;
-            }
-            if (now - lastFrameAt > 75000 && now - lastPongAt > 60000) {
-              log('انقطع صوت السيرفر فعلاً (انتهاء مهلة الحياة) — إعادة اتصال تلقائية...');
+            if (now - lastFrameAt < 35000) return; // وصلت أي بيانات منذ أقل من 35 ثانية — الاتصال سليم
+            // لا بيانات تطبيقية لأكثر من 35 ثانية: أرسل ping وطلب حياة وانتظر رداً
+            try { if (typeof sock.ping === 'function') sock.ping(); } catch (e) {}
+            try { sock.send(JSON.stringify({ _type: 'KeepaliveRequest', rid: makeRid() })); } catch (e) {}
+            if (now - lastFrameAt > 55000) {
+              log('⏳ لا توجد استجابة من Highrise منذ 55 ثانية — إعادة اتصال سريعة تلقائية...');
               cleanup();
+              notifyStatus();
               scheduleReconnect(1000);
             }
           }, 15000);
@@ -1601,6 +1624,9 @@
       pendingActionTimers.forEach(function (arr) { arr.forEach(function (t) { clearTimeout(t); }); });
       pendingActionTimers.clear();
       cleanup();
+      if (typeof process !== 'undefined' && process.removeListener) {
+        try { process.removeListener('SIGINT', onSigInt); process.removeListener('SIGTERM', onSigTerm); } catch (e) {}
+      }
       log('تم إيقاف البوت.');
       notifyStatus();
     }
@@ -1608,9 +1634,11 @@
     log('البوت جاهز — الأوامر المحمّلة: ' + commands.filter(function(c){return c.enabled!==false;}).length + ' | الرقصات: ' + dances.filter(function(d){return d.enabled!==false;}).length + ' | الوجهات: ' + destinations.length);
     connect();
 
+    const onSigInt = function () { stop(); if (process.exit) process.exit(0); };
+    const onSigTerm = function () { stop(); if (process.exit) process.exit(0); };
     if (typeof process !== 'undefined' && process.on) {
-      process.on('SIGINT', function () { stop(); if (process.exit) process.exit(0); });
-      process.on('SIGTERM', function () { stop(); if (process.exit) process.exit(0); });
+      process.on('SIGINT', onSigInt);
+      process.on('SIGTERM', onSigTerm);
     }
 
     return {

@@ -78,7 +78,8 @@ let tunnelProc = null;
 let tunnelUrl = null;
 let tunnelStartedAt = null;
 let tunnelRestarts = 0;
-let autoTunnel = process.platform === 'win32' && process.env.AUTO_TUNNEL !== 'false';
+const IS_RENDER = process.platform !== 'win32' || process.env.RENDER === 'true' || !!process.env.RENDER_EXTERNAL_URL;
+let autoTunnel = process.platform === 'win32' && !IS_RENDER && process.env.AUTO_TUNNEL !== 'false';
 let watchdogEnabled = true;
 let manualStopped = false;
 let lastHeartbeat = 0;
@@ -246,47 +247,33 @@ function runDoctor(user, problem) {
 
   // 4) الرقصات غير المتاحة / المعطلة
   if (wants(['رقص', 'ايموت', 'emote', 'not free', 'خاص', 'مجاني', 'تكرار'])) {
-    const badIds = [];
-    logs.slice(-150).forEach(function (l) {
-      const m = String(l.text || '').match(/تعطيل رقصة غير متاحة:\s*\S+\s+(\S+)/);
-      if (m) badIds.push(m[1]);
-      else if (/Emote is not free/i.test(l.text || '')) badIds.push('__unknown__');
-    });
-    let disabled = 0;
-    (cfg.dances || []).forEach(function (d) {
-      if (badIds.indexOf(d.emoteId) !== -1 && d.enabled !== false) { d.enabled = false; disabled++; }
-    });
-    if (disabled) { changed = true; note('تعطيل ' + disabled + ' رقصة غير مجانية رفضها Highrise'); }
-    const active = (cfg.dances || []).filter(function (d) { return d.enabled !== false; }).length;
+    info('لا يقوم الطبيب بإيقاف رقصاتك تلقائياً من سجلات قديمة — لا تُعطَّل رقصة إلا بضغطك أنت أو رفضها الحي من Highrise عند تكرارها');
     info('الرقصات النشطة حالياً: ' + active + ' — تُكرَّر تلقائياً حسب مدتها الحقيقية حتى تكتب «توقف» · والأوامر تعمل فقط عند كتابتها وحدها');
   }
 
-  // 5) حفظ وتطبيق مباشر دون فصل الاتصال أبداً
+  // 5) حفظ وتطبيق مباشر دون فصل الاتصال أو إعادة تشغيل البوت أبداً
   if (changed) {
     saveAccount(user, cfg);
-    config = cfg;
-    if (running) applyLiveConfig(currentOwner || user);
-    else startBot(user);
-    pushLog('🛠️ الطبيب الذكي: تم تطبيق ' + fixes.length + ' إصلاح(ات)', 'info');
-    broadcast('status', getState(), true);
+    if (user === (currentOwner || DEFAULT_USER)) config = cfg;
+    if (bot && currentOwner === user) applyLiveConfig(currentOwner || user);
   }
-  const diag = bot && typeof bot.getDiagnostics === 'function' ? bot.getDiagnostics() : {};
-  if (diag.connected === false && running) {
-    if (diag.reconnecting) {
-      info('البوت في طور إعادة الاتصال التلقائي الآن — تركناه يكمل دون فرض فصل جديد حتى لا يحدث Multilogin');
-    } else {
-      startBot(currentOwner || user);
-      note('إعادة تشغيل اتصال البوت', 'كان المقبس مغلقاً فعلاً');
-    }
-  }
-  info('حالة البوت: ' + (status.connected ? 'متصل ✅' : 'غير متصل ⚠️') + ' · الأوامر: ' + (diag.commands || catalogOf(cfg).length) + ' · الرقصات النشطة: ' + (diag.activeDances || (cfg.dances || []).filter(function (d) { return d.enabled !== false; }).length));
-  info('نصيغة: Highrise قد يقلب الحروف العربية — البوت الآن يفهم النص الطبيعي والمقلوب بأي صيغة.');
+  const diag = (bot && bot.getDiagnostics) ? bot.getDiagnostics() : null;
+  const isConnected = diag ? diag.connected : status.connected;
+  info('حالة البوت: ' + (isConnected ? 'متصل الآن ✅' : (manualStopped ? 'متوقف بإيقاف يدوي منك — لن يُشغَّل تلقائياً حتى تضغط تشغيل' : 'جاري اتصاله تلقائياً 🔄')) + ' · الأوامر: ' + ((diag && diag.commands) || catalogOf(cfg).length) + ' · الرقصات النشطة: ' + ((diag && diag.activeDances) || (cfg.dances || []).filter(function (d) { return d.enabled !== false; }).length));
   return { ok: true, fixes: fixes, report: report, connected: !!status.connected };
 }
 
 
+function liveConnected() {
+  if (bot && typeof bot.getDiagnostics === 'function') {
+    try { return !!bot.getDiagnostics().connected; } catch (e) {}
+  }
+  return false;
+}
 function getState() {
-  return { running: running, status: status, config: config, owner: currentOwner, tunnel: getTunnelState(), watchdog: watchdogEnabled, commandLog: commandLog.slice(-120) };
+  status.connected = liveConnected();
+  if (status.connected) status.error = null;
+  return { running: !!bot, status: status, config: config, owner: currentOwner, tunnel: getTunnelState(), watchdog: watchdogEnabled, commandLog: commandLog.slice(-120) };
 }
 
 function getTunnelState() {
@@ -351,8 +338,8 @@ function checkPassword(user, pass) {
 function isOwner(user) { return String(user || '') === DEFAULT_USER; }
 
 /* ============ إدارة البوت ============ */
-function startBot(owner) {
-  manualStopped = false;
+function startBot(owner, fromWatchdog) {
+  if (manualStopped && fromWatchdog) return false;
   stopBot(true);
   currentOwner = owner || currentOwner || DEFAULT_USER;
   config = loadAccount(currentOwner);
@@ -439,7 +426,8 @@ function downloadFile(url, dest, redirects) {
 }
 
 function startTunnel() {
-  if (process.platform !== 'win32') {
+  if (process.platform !== 'win32' || IS_RENDER) {
+    autoTunnel = false;
     return Promise.resolve({ ok: false, error: 'النفق التلقائي يتطلب Windows' });
   }
   if (tunnelProc && tunnelUrl) return Promise.resolve({ ok: true, url: tunnelUrl });
@@ -564,23 +552,39 @@ async function autoDeploy() {
 }
 
 /* ============ المراقبة الدائمة ============ */
+let lastAutoRestartAt = 0;
 setInterval(function () {
   if (!watchdogEnabled) return;
   const now = Date.now();
-  if (autoTunnel && !tunnelUrl && !tunnelProc) {
-    pushLog('🔄 مراقب النفق: إعادة تفعيل الرابط العام...');
+  if (IS_RENDER && autoTunnel) autoTunnel = false;
+  if (process.platform === 'win32' && !IS_RENDER && autoTunnel && !tunnelUrl && !tunnelProc) {
     startTunnel();
   }
-  const cfg = config || loadAccount(currentOwner || DEFAULT_USER);
-  if (!running && !manualStopped && cfg && String(cfg.bot.token || '').trim() && String(cfg.bot.roomId || '').trim()) {
-    pushLog('🔄 مراقب البوت: إعادة تشغيل البوت تلقائياً...');
-    startBot(currentOwner || DEFAULT_USER);
+  const cfg = config || loadAccount(DEFAULT_USER);
+  const hasCreds = !!(cfg && String(cfg.bot.token || process.env.HIGHRISE_TOKEN || '').trim() && String(cfg.bot.roomId || process.env.HIGHRISE_ROOM || '').trim());
+  const diag = (bot && typeof bot.getDiagnostics === 'function') ? bot.getDiagnostics() : null;
+  if (diag) status.connected = !!diag.connected;
+
+  if (hasCreds && !manualStopped) {
+    if (!bot) {
+      if (now - lastAutoRestartAt > 15000) {
+        lastAutoRestartAt = now;
+        pushLog('🔄 مراقب البوت: إعادة تشغيل البوت تلقائياً...', 'info', true);
+        startBot(currentOwner || DEFAULT_USER, true);
+      }
+    } else if (diag && !diag.connected && !diag.reconnecting && now - (status.startedAt || 0) > 25000) {
+      if (now - lastAutoRestartAt > 25000) {
+        lastAutoRestartAt = now;
+        pushLog('🔄 مراقب البوت: كشف انقطاع غير نشط — إعادة بناء اتصال البوت تلقائياً...', 'info', true);
+        startBot(currentOwner || DEFAULT_USER, true);
+      }
+    }
   }
   if (now - lastHeartbeat > 5 * 60 * 1000) {
     lastHeartbeat = now;
-    pushLog('💓 فحص دوري: الموقع يعمل · ' + (running ? (status.connected ? 'البوت متصل ✅' : 'البوت يعيد الاتصال') : 'البوت متوقف') + ' · ' + (tunnelUrl ? 'الرابط العام نشط 🌐' : 'بدون رابط عام'));
+    pushLog('💓 فحص دوري: الموقع يعمل · ' + (diag && diag.connected ? 'البوت متصل فعلياً ✅' : (manualStopped ? 'البوت متوقف يدوياً ⏹️' : 'البوت يُعيد الاتصال 🔄')), 'info', true);
   }
-}, 30000);
+}, 20000);
 
 // نبضة خارجية حقيقية كل 4 دقائق عبر رابط Render العام — تمنع السبات حتى بدون تشغيل جهاز المستخدم
 function selfPingExternal() {
@@ -841,6 +845,7 @@ const server = http.createServer(async function (req, res) {
         if (running) {
           if (credChanged) {
             pushLog('🔑 تغيّر التوكن أو Room ID — إعادة اتصال واحدة لازمة لتطبيقه', 'info', true);
+            manualStopped = false;
             startBot(user);
           } else if (applyLiveConfig(user)) {
             // تم التطبيق مباشرة دون أي قطع للاتصال
@@ -849,7 +854,7 @@ const server = http.createServer(async function (req, res) {
           }
         }
       }
-      if (p === '/api/start') startBot(user);
+      if (p === '/api/start') { manualStopped = false; startBot(user); }
       else if (p === '/api/stop') { manualStopped = true; stopBot(false); }
       else if (p === '/api/broadcast') {
         const text = String(body.text || '').trim();
@@ -947,7 +952,7 @@ const server = http.createServer(async function (req, res) {
       else if (p === '/api/tunnel/start') { await startTunnel(); }
       else if (p === '/api/watchdog') {
         watchdogEnabled = body.enabled !== false;
-        autoTunnel = body.autoTunnel !== false;
+        autoTunnel = (process.platform === 'win32' && !IS_RENDER && body.autoTunnel !== false);
         pushLog('⚙️ المراقبة التلقائية: ' + (watchdogEnabled ? 'مفعّلة ✅' : 'متوقفة'));
         broadcast('status', getState(), true);
       }
@@ -981,7 +986,8 @@ server.listen(PORT, '0.0.0.0', function () {
   if (autoTunnel) startTunnel();
   const shouldAutoStart = process.env.AUTO_START_BOT === 'true' ||
     (process.env.AUTO_START_BOT !== 'false' && process.env.RENDER === 'true');
-  if (shouldAutoStart && (fs.existsSync(accountPath(DEFAULT_USER)) || (process.env.HIGHRISE_TOKEN && process.env.HIGHRISE_ROOM))) {
+  if (shouldAutoStart) {
+    manualStopped = false;
     startBot(DEFAULT_USER);
   }
 });

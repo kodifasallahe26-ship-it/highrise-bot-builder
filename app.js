@@ -1303,20 +1303,7 @@
       liveReady = true;
       if (data.config) {
         config = data.config;
-        // استعادة نسخة المالك تلقائياً إذا أُعيد نشر السيرفر وفقد ملف الإعدادات
-        if (window.__isOwner) {
-          try {
-            const bk = JSON.parse(localStorage.getItem(BACKUP_KEY) || 'null');
-            if (bk && bk.config && (!config.__savedAt || bk.ts > config.__savedAt)) {
-              const restored = clone(bk.config);
-              restored.bot = Object.assign({}, config.bot, restored.bot, { token: config.bot && config.bot.token, roomId: config.bot && config.bot.roomId });
-              restored.__savedAt = bk.ts;
-              config = restored;
-              await api('/api/config', { config: config });
-              toast('✅ تمت استعادة إعداداتك تلقائياً بعد إعادة النشر');
-            }
-          } catch (e) {}
-        }
+        // إعدادات السيرفر هي المرجع الدائم دائماً — لا ندفع نسخاً قديمة من المتصفح فوقها تلقائياً
         renderAll();
       }
       (data.logs || []).forEach(function (e) { if (!e.ownerOnly || window.__isOwner) appendLiveLog(e); });
