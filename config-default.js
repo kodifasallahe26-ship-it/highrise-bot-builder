@@ -10,7 +10,7 @@ window.DEFAULT_CONFIG = {
   "settings": {
     "prefix": "",
     "replyMode": "smart",
-    "cooldownMs": 600,
+    "cooldownMs": 250,
     "permissionsMode": "everyone",
     "ownerAlwaysAllowed": true,
     "allowedUsers": "",
@@ -26,6 +26,11 @@ window.DEFAULT_CONFIG = {
     "danceAliases": "رقصة، رقص، dance",
     "teleportAliases": "انتقال، انتقل، اذهب، tp، go، روح",
     "logPayloads": false,
+    "actionCommands": {
+      "fetch": { "words": "جلب، اجلب، جيب، fetch, bring", "access": "public", "enabled": true },
+      "return": { "words": "ارجاع، ارجع، رجع، رجوع، return, back", "access": "public", "enabled": true },
+      "hit": { "words": "ضرب، اضرب، صفعة، صفعه، slap, hit", "access": "public", "enabled": true, "actorEmoteId": "emote-slap", "victimEmoteId": "emote-deathdrop" }
+    },
     "stopWords": "توقف، stop، 0، وقف، ايقاف، إيقاف، كفو، خلاص، اوقف، اوقف الرقصة، فقوت، halt، cancel",
     "welcomeWhisper": false
   },
@@ -51,7 +56,7 @@ window.DEFAULT_CONFIG = {
       "z": 0,
       "facing": "FrontRight"
     },
-    "teleportEmoteId": "emote-teleporting",
+    "teleportEmote": false, "teleportEmoteId": "emote-teleporting",
     "upReply": "تم رفعك لأعلى ⬆️",
     "downReply": "تم إنزالك لأسفل ⬇️"
   },

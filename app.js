@@ -792,42 +792,129 @@
     });
   }
 
+  function simNorm(text) {
+    let s = String(text == null ? '' : text);
+    try { s = s.normalize('NFKC'); } catch (e) {}
+    return s
+      .replace(/[\u064B-\u065F\u0670\u0640\u200B-\u200F\u202A-\u202E]/g, '')
+      .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+      .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+  }
+  function simVariants(text) {
+    const b = String(text || '').trim();
+    const revC = function (x) { return Array.from(x).reverse().join(''); };
+    const list = [b, revC(b), b.split(/\s+/).reverse().join(' ')].map(simNorm);
+    return list.filter(function (x, i) { return x && list.indexOf(x) === i; });
+  }
+  function simCanon(n) {
+    return String(n || '').split(' ').filter(Boolean).map(function (w) { return (w.length >= 4 && w.indexOf('ال') === 0) ? w.slice(2) : w; }).join(' ');
+  }
+  function simWords(str) {
+    return String(str || '').split(/[،,؛;\n|/]+/).map(simNorm).filter(Boolean);
+  }
+  function simMatchWord(text, word) {
+    const ws = simWords(word);
+    if (!ws.length) return false;
+    const vars = simVariants(text);
+    for (const v of vars) {
+      for (const w of ws) {
+        if (v === w || simCanon(v) === simCanon(w)) return true;
+      }
+    }
+    return false;
+  }
+
   function matchSim(text) {
     const prefix = String(config.settings.prefix || '');
     let body = String(text || '').trim();
     if (prefix) {
-      if (normalize(body).indexOf(normalize(prefix)) !== 0) return null;
-      body = body.slice(prefix.length).trim();
+      if (simNorm(body).indexOf(simNorm(prefix)) !== 0) return null;
+      body = simNorm(body).slice(simNorm(prefix).length).trim();
     }
-    let candidate = normalize(body), scope = null;
-    const danceAliases = wordsArray(config.settings.danceAliases);
-    const tpAliases = wordsArray(config.settings.teleportAliases);
-    for (let i = 0; i < danceAliases.length; i++) {
-      const a = normalize(danceAliases[i]);
-      if (candidate === a || candidate.indexOf(a + ' ') === 0) { candidate = candidate.slice(a.length).trim(); scope = 'dance'; break; }
+    const st = config.settings || {};
+    const sw = simWords(st.stopWords || 'توقف, stop, 0').concat(['توقف', 'stop', '0', 'فقوت']);
+    const hw = simWords(st.helpWords || 'اوامر, help').concat(['اوامر', 'help', 'مساعدة', 'رماوا']);
+    if (sw.some(function (w) { return simMatchWord(body, w); })) return { kind: 'stop', sensitive: false };
+    if (hw.some(function (w) { return simMatchWord(body, w); })) return { kind: 'help', sensitive: false };
+
+    const ac = st.actionCommands || {};
+    const acts = [
+      { key: 'fetch', def: 'جلب, اجلب, جيب' },
+      { key: 'return', def: 'ارجاع, ارجع, رجع' },
+      { key: 'hit', def: 'ضرب, اضرب, صفعة' }
+    ];
+    for (const a of acts) {
+      const cfgA = ac[a.key] || {};
+      if (cfgA.enabled === false) continue;
+      const aliases = simWords(cfgA.words || a.def).sort(function (x, y) { return y.length - x.length; });
+      for (const al of aliases) {
+        for (const v of simVariants(body)) {
+          if (v === al) return { kind: a.key, arg: '', ref: cfgA, access: cfgA.access || 'public', sensitive: false };
+          if (v.indexOf(al + ' ') === 0) {
+            let arg = v.slice(al.length + 1).trim();
+            if (arg.indexOf('لاعب ') === 0) arg = arg.slice(6).trim();
+            return { kind: a.key, arg: arg, ref: cfgA, access: cfgA.access || 'public', sensitive: false };
+          }
+        }
+      }
     }
-    if (!scope) for (let i = 0; i < tpAliases.length; i++) {
-      const a = normalize(tpAliases[i]);
-      if (candidate === a || candidate.indexOf(a + ' ') === 0) { candidate = candidate.slice(a.length).trim(); scope = 'teleport'; break; }
+
+    if (config.movement && config.movement.enabled !== false) {
+      const m = config.movement;
+      const upW = simWords(m.upWords || 'فوق, up').concat(['فوق', 'قوف', 'up']);
+      const downW = simWords(m.downWords || 'تحت, down').concat(['تحت', 'down']);
+      if (upW.some(function (w) { return simMatchWord(body, w); })) return { kind: 'up', words: upW, ref: m, sensitive: !!m.sensitive, access: m.access || 'public' };
+      if (downW.some(function (w) { return simMatchWord(body, w); })) return { kind: 'down', words: downW, ref: m, sensitive: !!m.sensitive, access: m.access || 'public' };
     }
-    const list = [];
-    config.dances.forEach(function (d, i) {
-      if (d.enabled !== false && d.emoteId) list.push({ id: d.id || ('dance_' + i), kind: 'dance', words: wordsArray(d.words), ref: d, sensitive: d.sensitive === true });
-    });
-    config.destinations.forEach(function (d, i) {
-      if (d.enabled !== false) list.push({ id: d.id || ('dest_' + i), kind: 'teleport', words: wordsArray(d.words), ref: d, sensitive: d.sensitive !== false });
-    });
-    if (config.movement.enabled !== false) {
-      const ms = config.movement.sensitive !== false;
-      list.push({ id: 'move_up', kind: 'up', words: wordsArray(config.movement.upWords), ref: config.movement, sensitive: ms });
-      list.push({ id: 'move_down', kind: 'down', words: wordsArray(config.movement.downWords), ref: config.movement, sensitive: ms });
+
+    for (const c of (config.customCommands || [])) {
+      if (c.enabled !== false && simWords(c.words).some(function (w) { return simMatchWord(body, w); })) {
+        return { kind: 'custom', words: simWords(c.words), ref: c, sensitive: !!c.sensitive, access: c.access || 'public' };
+      }
     }
-    config.customCommands.forEach(function (c, i) {
-      if (c.enabled !== false) list.push({ id: c.id || ('custom_' + i), kind: 'custom', words: wordsArray(c.words), ref: c, sensitive: c.sensitive === true });
-    });
-    for (let i = 0; i < list.length; i++) {
-      if (scope && list[i].kind !== scope && !(scope === 'dance' && list[i].kind === 'custom')) continue;
-      if (list[i].words.map(normalize).indexOf(candidate) !== -1) return list[i];
+
+    const vars = simVariants(body);
+    for (const v of vars) {
+      if (/^\d{1,3}$/.test(v)) {
+        const n = Number(v);
+        const byAlias = config.dances.find(function (d) { return d.enabled !== false && simWords(d.words).some(function (w) { return /^\d+$/.test(w) && Number(w) === n; }); });
+        const d = byAlias || config.dances.filter(function (x) { return x.enabled !== false; })[n - 1];
+        if (d) return { kind: 'dance', ref: d, sensitive: !!d.sensitive };
+      }
+    }
+
+    const danceAl = simWords(config.settings.danceAliases || 'رقصة, dance').concat(['رقصة']);
+    const tpAl = simWords(config.settings.teleportAliases || 'روح, انتقل, tp').concat(['روح', 'انتقل']);
+    for (const v of vars) {
+      const sp = v.split(' ');
+      if (sp.length >= 2) {
+        const first = sp[0], rest = v.slice(first.length + 1);
+        if (danceAl.indexOf(first) !== -1 || danceAl.indexOf(simCanon(first)) !== -1) {
+          for (const d of config.dances) {
+            if (d.enabled === false) continue;
+            const names = simWords(d.words).concat([simNorm(d.name)]);
+            if (names.some(function (w) { return w && (w === rest || simCanon(w) === simCanon(rest)); })) return { kind: 'dance', ref: d, sensitive: !!d.sensitive };
+          }
+        }
+        if (tpAl.indexOf(first) !== -1 || tpAl.indexOf(simCanon(first)) !== -1) {
+          for (const dest of config.destinations) {
+            if (dest.enabled === false) continue;
+            const ws = simWords(dest.words).concat([simNorm(dest.name)]);
+            if (ws.some(function (w) { return w && (w === rest || simCanon(w) === simCanon(rest)); })) return { kind: 'teleport', ref: dest, sensitive: false, access: dest.access || 'public' };
+          }
+        }
+      }
+      for (const d of config.dances) {
+        if (d.enabled === false) continue;
+        const ws = simWords(d.words);
+        if (ws.some(function (w) { return w === v || simCanon(w) === simCanon(v); })) return { kind: 'dance', ref: d, sensitive: !!d.sensitive };
+      }
+      for (const dest of config.destinations) {
+        if (dest.enabled === false) continue;
+        const ws = simWords(dest.words);
+        if (ws.some(function (w) { return w === v || simCanon(w) === simCanon(v); })) return { kind: 'teleport', ref: dest, sensitive: false, access: dest.access || 'public' };
+      }
     }
     return null;
   }
@@ -853,10 +940,6 @@
     const user = username || 'تستر';
     appendSimMsg(user, text, false);
     const payloads = [];
-    const help = wordsArray(config.settings.helpWords).map(normalize);
-    let check = normalize(text);
-    const prefix = String(config.settings.prefix || '');
-    if (prefix && check.indexOf(normalize(prefix)) === 0) check = normalize(text.slice(prefix.length));
     const replyMode = config.settings.replyMode || 'smart';
     function addReply(msg, sensitive) {
       if (!msg || replyMode === 'off') return;
@@ -867,58 +950,78 @@
       appendSimMsg(config.bot.name || 'البوت', (asWhisper ? '[همس] ' : '[شات الروم] ') + msg, true);
     }
 
-    if (help.indexOf(check) !== -1) {
-      const lines = [config.bot.helpTitle || 'أوامر البوت 🎮'];
-      if (config.movement.enabled !== false) lines.push('↕ ' + wordsArray(config.movement.upWords).join(' / ') + ' , ' + wordsArray(config.movement.downWords).join(' / ') + ' : تحريكك');
-      config.dances.forEach(function (d) { if (d.enabled !== false) lines.push('💃 ' + wordsArray(d.words).join(' / ') + ' : ' + d.name); });
-      config.destinations.forEach(function (d) { if (d.enabled !== false) lines.push('📍 ' + wordsArray(d.words).join(' / ') + ' : ' + d.name); });
-      config.customCommands.forEach(function (c) { if (c.enabled !== false) lines.push('✨ ' + wordsArray(c.words).join(' / ') + ' : ' + c.name); });
-      addReply(lines.join('\n').slice(0, 250), true);
-    } else {
-      const cmd = matchSim(text);
-      if (!cmd) {
-        appendSimMsg('النظام', 'لم يتطابق الأمر مع أي كلمة في لوحة التحكم ⚠️', true);
-      } else if (cmd.kind === 'dance') {
-        payloads.push({ _type: 'EmoteRequest', emote_id: cmd.ref.emoteId, target_user_id: '<user_id>' });
-        appendSimMsg('النظام', '💃 اللاعب يؤدي رقصة ' + (cmd.ref.name || cmd.ref.emoteId), true);
-        moveAvatar(simX, simY, simZ, true);
-        addReply(cmd.ref.reply, !!cmd.ref.sensitive);
-      } else if (cmd.kind === 'teleport') {
-        const dest = { x: Number(cmd.ref.x) || 0, y: Number(cmd.ref.y) || 0, z: Number(cmd.ref.z) || 0, facing: cmd.ref.facing || 'FrontRight' };
-        payloads.push({ _type: 'TeleportRequest', user_id: '<user_id>', destination: dest });
-        appendSimMsg('النظام', '📍 انتقال إلى (' + dest.x + ', ' + dest.y + ', ' + dest.z + ')', true);
-        moveAvatar(dest.x, dest.y, dest.z, !!config.movement.teleportEmoteId);
-        if (config.movement.teleportEmoteId) payloads.push({ _type: 'EmoteRequest', emote_id: config.movement.teleportEmoteId, target_user_id: '<user_id>' });
-        addReply(cmd.ref.reply, cmd.sensitive);
-      } else if (cmd.kind === 'up' || cmd.kind === 'down') {
-        const m = config.movement;
-        const step = Number(m.stepY != null ? m.stepY : 2);
-        const minY = Number(m.minY != null ? m.minY : 0);
-        const maxY = Number(m.maxY != null ? m.maxY : 60);
-        let dest;
-        if (m.relative === false) {
-          const fixed = cmd.kind === 'up' ? (m.upTarget || {}) : (m.downTarget || {});
-          dest = { x: Number(fixed.x) || 0, y: Math.max(minY, Math.min(maxY, Number(fixed.y) || 0)), z: Number(fixed.z) || 0, facing: fixed.facing || 'FrontRight' };
-        } else {
-          dest = { x: simX, y: Math.max(minY, Math.min(maxY, simY + (cmd.kind === 'up' ? step : -step))), z: simZ, facing: 'FrontRight' };
-        }
-        payloads.push({ _type: 'TeleportRequest', user_id: '<user_id>', destination: dest });
-        appendSimMsg('النظام', (cmd.kind === 'up' ? '⬆️ رفع اللاعب' : '⬇️ إنزال اللاعب') + ' إلى Y = ' + dest.y, true);
-        moveAvatar(dest.x, dest.y, dest.z, !!m.teleportEmoteId);
-        if (m.teleportEmoteId) payloads.push({ _type: 'EmoteRequest', emote_id: m.teleportEmoteId, target_user_id: '<user_id>' });
-        addReply(cmd.kind === 'up' ? m.upReply : m.downReply, cmd.sensitive);
-      } else if (cmd.kind === 'custom') {
-        const c = cmd.ref;
-        if (c.emoteId) { payloads.push({ _type: 'EmoteRequest', emote_id: c.emoteId, target_user_id: '<user_id>' }); moveAvatar(simX, simY, simZ, true); }
-        if (c.reaction) payloads.push({ _type: 'ReactionRequest', target_user_id: '<user_id>', reaction: c.reaction });
-        if (c.roomId) payloads.push({ _type: 'MoveUserToRoomRequest', user_id: '<user_id>', room_id: c.roomId });
-        if (c.x !== '' && c.x != null) {
-          const dest = { x: Number(c.x) || 0, y: Number(c.y) || 0, z: Number(c.z) || 0, facing: 'FrontRight' };
-          payloads.push({ _type: 'TeleportRequest', user_id: '<user_id>', destination: dest });
-          moveAvatar(dest.x, dest.y, dest.z, false);
-        }
-        addReply(c.reply, cmd.sensitive);
+    const cmd = matchSim(text);
+    if (!cmd) {
+      appendSimMsg('النظام', 'لم يتطابق — الأمر لا يعمل إلا عند كتابته وحدها أو مع اسم اللاعب فقط ⚠️', true);
+    } else if (cmd.kind === 'stop') {
+      payloads.push({ _type: 'ChatRequest', message: '⏹️ توقفت الرقصة ✅' });
+      moveAvatar(simX, simY, simZ, false);
+      appendSimMsg('النظام', '⏹ توقفت الرقصة فوراً بدون أي نقل للاعب ✅', true);
+      appendSimMsg(config.bot.name || 'البوت', '[شات الروم] ⏹️ توقفت الرقصة ✅', true);
+    } else if (cmd.kind === 'help') {
+      const lines = ['📋 أوامر البوت — عرض للرتبة: ' + user];
+      lines.push('⏹ توقف (أو 0) · ↕ فوق · تحت');
+      lines.push('💃 الرقص: رقم (1-' + config.dances.filter(function(d){return d.enabled!==false;}).length + ') أو رقصة <الاسم>');
+      lines.push('📍 الأماكن: ' + config.destinations.filter(function(d){return d.enabled!==false;}).map(function(d){return simWords(d.words)[0] || d.name;}).join(' · '));
+      lines.push('🎯 أوامر اللاعبين: جلب <الاسم> · ارجاع · ضرب <الاسم>');
+      addReply(lines.join('\n'), false);
+    } else if (cmd.kind === 'fetch') {
+      appendSimMsg('النظام', cmd.arg ? ('📥 نقل اللاعب «' + cmd.arg + '» ليقف بجانبك، وحفظ مكانه القديم للإرجاع') : 'اكتب اسم اللاعب: جلب <الاسم>', true);
+      addReply(cmd.arg ? ('📥 جلبت ' + cmd.arg + ' عندك ✅') : 'اكتب اسم الشخص الذي تريد جلبه مثل: جلب AmjedKd', false);
+    } else if (cmd.kind === 'return') {
+      appendSimMsg('النظام', cmd.arg ? ('↩️ إرجاع «' + cmd.arg + '» إلى موقعه المحفوظ قبل الجلب') : '↩️ إرجاع آخر شخص تم جلبه إلى موقعه القديم', true);
+      addReply('↩️ تم الإرجاع إلى المكان السابق ✅', false);
+    } else if (cmd.kind === 'hit') {
+      const ac = cmd.ref || {};
+      const aEm = ac.actorEmoteId || 'emote-slap', vEm = ac.victimEmoteId || 'emote-deathdrop';
+      payloads.push({ _type: 'TeleportRequest', user_id: '<caller_id>', destination: { x: simX + 1, y: simY, z: simZ, facing: 'FrontRight' } });
+      payloads.push({ _type: 'EmoteRequest', emote_id: aEm, target_user_id: '<caller_id>' });
+      payloads.push({ _type: 'EmoteRequest', emote_id: vEm, target_user_id: '<target_id>' });
+      if (cmd.arg) {
+        appendSimMsg('النظام', '💥 أنت (' + user + ') تؤدي ' + aEm + '، واللاعب «' + cmd.arg + '» يؤدي رقصة السقوط ' + vEm + ' 👊', true);
+        addReply('💥 ' + user + ' ضرب ' + cmd.arg + ' 👊', false);
+        moveAvatar(simX + 1, simY, simZ, true);
+      } else {
+        appendSimMsg('النظام', 'اكتب اسم الشخص: ضرب <الاسم>', true);
+        addReply('اكتب اسم الشخص الذي تريد ضربه مثل: ضرب AmjedKd 👊', false);
       }
+    } else if (cmd.kind === 'dance') {
+      payloads.push({ _type: 'EmoteRequest', emote_id: cmd.ref.emoteId, target_user_id: '<user_id>' });
+      appendSimMsg('النظام', '💃 اللاعب يؤدي رقصة ' + (cmd.ref.name || cmd.ref.emoteId) + ' وتتكرر حسب مدتها', true);
+      moveAvatar(simX, simY, simZ, true);
+      addReply(cmd.ref.reply, !!cmd.ref.sensitive);
+    } else if (cmd.kind === 'teleport') {
+      const dest = { x: Number(cmd.ref.x) || 0, y: Number(cmd.ref.y) || 0, z: Number(cmd.ref.z) || 0, facing: cmd.ref.facing || 'FrontRight' };
+      payloads.push({ _type: 'TeleportRequest', user_id: '<user_id>', destination: dest });
+      appendSimMsg('النظام', '📍 انتقال إلى (' + dest.x + ', ' + dest.y + ', ' + dest.z + ') بدون رقصة إضافية', true);
+      moveAvatar(dest.x, dest.y, dest.z, false);
+      addReply(cmd.ref.reply || ('✅ تم نقلك إلى ' + cmd.ref.name), false);
+    } else if (cmd.kind === 'up' || cmd.kind === 'down') {
+      const m = config.movement;
+      const step = Number(m.stepY != null ? m.stepY : 2);
+      const minY = Number(m.minY != null ? m.minY : 0);
+      const maxY = Number(m.maxY != null ? m.maxY : 60);
+      let dest;
+      if (m.relative === false) {
+        const fixed = cmd.kind === 'up' ? (m.upTarget || {}) : (m.downTarget || {});
+        dest = { x: Number(fixed.x) || 0, y: Math.max(minY, Math.min(maxY, Number(fixed.y) || 0)), z: Number(fixed.z) || 0, facing: fixed.facing || 'FrontRight' };
+      } else {
+        dest = { x: simX, y: Math.max(minY, Math.min(maxY, simY + (cmd.kind === 'up' ? step : -step))), z: simZ, facing: 'FrontRight' };
+      }
+      payloads.push({ _type: 'TeleportRequest', user_id: '<user_id>', destination: dest });
+      appendSimMsg('النظام', (cmd.kind === 'up' ? '⬆️ رفع اللاعب' : '⬇️ إنزال اللاعب') + ' إلى Y = ' + dest.y, true);
+      moveAvatar(dest.x, dest.y, dest.z, false);
+    } else if (cmd.kind === 'custom') {
+      const c = cmd.ref;
+      if (c.emoteId) { payloads.push({ _type: 'EmoteRequest', emote_id: c.emoteId, target_user_id: '<user_id>' }); moveAvatar(simX, simY, simZ, true); }
+      if (c.reaction) payloads.push({ _type: 'ReactionRequest', target_user_id: '<user_id>', reaction: c.reaction });
+      if (c.roomId) payloads.push({ _type: 'MoveUserToRoomRequest', user_id: '<user_id>', room_id: c.roomId });
+      if (c.x !== '' && c.x != null) {
+        const dest = { x: Number(c.x) || 0, y: Number(c.y) || 0, z: Number(c.z) || 0, facing: 'FrontRight' };
+        payloads.push({ _type: 'TeleportRequest', user_id: '<user_id>', destination: dest });
+        moveAvatar(dest.x, dest.y, dest.z, false);
+      }
+      addReply(c.reply, cmd.sensitive);
     }
     $('#simPayload').textContent = payloads.length ? JSON.stringify(payloads, null, 2) : 'لا توجد حزم مرسلة (رد صامت أو لا يوجد تطابق)';
   }
@@ -1022,7 +1125,6 @@
       if (data && data.config) {
         config = data.config;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-        if (window.__isOwner) localStorage.setItem(BACKUP_KEY, JSON.stringify({ ts: Date.now(), config: config }));
         renderAll();
         loadCatalog();
       }
@@ -1489,10 +1591,23 @@ $('#btnPermEveryone').addEventListener('click', function () {
     const body = $('#catalogBody'); if (!body) return;
     const q = String($('#catalogSearch')?.value || '').trim().toLowerCase();
     const qRev = Array.from(q).reverse().join('');
-    const cat = $('#catalogFilter')?.value || '';
+    const filterSel = $('#catalogFilter');
+    if (filterSel) {
+      const prevCat = filterSel.value;
+      const cats = [];
+      catalogItems.forEach(function (c) { if (c.category && cats.indexOf(c.category) === -1) cats.push(c.category); });
+      filterSel.innerHTML = '<option value="">الكل</option>' + cats.map(function (k) { return '<option value="' + esc(k) + '">' + esc(k) + '</option>'; }).join('');
+      filterSel.value = cats.indexOf(prevCat) !== -1 ? prevCat : '';
+    }
+    const cat = filterSel ? filterSel.value : '';
+    const nq = simNorm(q), nqRev = simNorm(qRev), cq = simCanon(nq);
     const items = catalogItems.filter(function (c) {
       if (cat && c.category !== cat) return false;
       if (!q) return true;
+      if (nq) {
+        const blob = simNorm((c.name || '') + ' ' + (c.words || '') + ' ' + (c.description || '') + ' ' + (c.category || ''));
+        if (blob.indexOf(nq) !== -1 || simCanon(blob).indexOf(cq) !== -1 || blob.indexOf(nqRev) !== -1) return true;
+      }
       const hay = [c.name, c.words, c.description, c.emoteId, c.category, c.id].join(' ').toLowerCase();
       return hay.indexOf(q) !== -1 || hay.indexOf(qRev) !== -1;
     });
@@ -1505,7 +1620,7 @@ $('#btnPermEveryone').addEventListener('click', function () {
       const idx = catalogItems.indexOf(c);
       return '<tr>' +
         '<td>' + esc(c.category || '') + '</td>' +
-        '<td><b>' + esc(c.name || '') + '</b>' + (c.access === 'vip' ? ' <span class="badge">VIP</span>' : '') + '</td>' +
+        '<td><b>' + esc(c.name || '') + '</b>' + (c.access === 'vip' ? ' <span class="badge">VIP</span>' : c.access === 'owner' ? ' <span class="badge">المالك</span>' : '') + '</td>' +
         '<td dir="auto">' + esc(String(c.words || '').slice(0, 110)) + '</td>' +
         '<td class="muted">' + esc(String(c.description || '').slice(0, 90)) + '</td>' +
         '<td>' + (c.enabled !== false ? '<span class="badge badge-green">مفعّل</span>' : '<span class="badge">معطّل</span>') + '</td>' +
@@ -1534,7 +1649,7 @@ $('#btnPermEveryone').addEventListener('click', function () {
     $('#catName').value = item.name || '';
     $('#catWords').value = item.words || '';
     $('#catEnabled').checked = item.enabled !== false;
-    $('#catAccess').value = item.access === 'vip' ? 'vip' : 'public';
+    $('#catAccess').value = ['vip', 'owner'].indexOf(item.access) !== -1 ? item.access : 'public';
     $('#catalogEditorCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 

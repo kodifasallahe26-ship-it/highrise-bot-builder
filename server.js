@@ -78,8 +78,9 @@ let tunnelProc = null;
 let tunnelUrl = null;
 let tunnelStartedAt = null;
 let tunnelRestarts = 0;
-let autoTunnel = process.platform === 'win32';
+let autoTunnel = process.platform === 'win32' && process.env.AUTO_TUNNEL !== 'false';
 let watchdogEnabled = true;
+let manualStopped = false;
 let lastHeartbeat = 0;
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -104,12 +105,27 @@ function loadAccount(user) {
       ['dances', 'destinations', 'customCommands'].forEach(function (k) {
         if (Array.isArray(saved[k])) merged[k] = saved[k];
       });
+      if (saved.settings && saved.settings.actionCommands && merged.settings.actionCommands) {
+        Object.keys(merged.settings.actionCommands).forEach(function (ak) {
+          merged.settings.actionCommands[ak] = Object.assign({}, merged.settings.actionCommands[ak], saved.settings.actionCommands[ak] || {});
+        });
+      }
+      if (!saved.movement || saved.movement.teleportEmote === undefined) merged.movement.teleportEmote = false;
       if (Array.isArray(saved.userPermissions)) merged.settings.userPermissions = saved.userPermissions;
       if (saved.settings && Array.isArray(saved.settings.userPermissions)) merged.settings.userPermissions = saved.settings.userPermissions;
+      if (String(user) === DEFAULT_USER) {
+        if (process.env.HIGHRISE_TOKEN && !String(merged.bot.token || '').trim()) merged.bot.token = String(process.env.HIGHRISE_TOKEN).trim();
+        if (process.env.HIGHRISE_ROOM && !String(merged.bot.roomId || '').trim()) merged.bot.roomId = String(process.env.HIGHRISE_ROOM).trim();
+      }
       return merged;
     }
   } catch (e) { console.error('[Server] خطأ قراءة إعدادات الحساب:', e.message); }
-  return defaultConfigFor(user);
+  const def = defaultConfigFor(user);
+  if (String(user) === DEFAULT_USER) {
+    if (process.env.HIGHRISE_TOKEN) def.bot.token = String(process.env.HIGHRISE_TOKEN).trim();
+    if (process.env.HIGHRISE_ROOM) def.bot.roomId = String(process.env.HIGHRISE_ROOM).trim();
+  }
+  return def;
 }
 
 function saveAccount(user, cfg) {
@@ -135,6 +151,9 @@ function catalogOf(cfg) {
   list.push({ kind: 'system', id: 'stopWords', category: 'أساسية', name: 'إيقاف الرقصة', words: st.stopWords || '', access: 'public', enabled: true, description: 'توقف / 0 / stop / اوقف — يوقف أي رقصة فوراً', settingsKey: 'stopWords' });
   list.push({ kind: 'system', id: 'helpWords', category: 'أساسية', name: 'قائمة الأوامر', words: st.helpWords || '', access: 'public', enabled: true, description: 'اوامر / مساعدة / help — يرسل الأوامر حسب رتبة اللاعب', settingsKey: 'helpWords' });
   list.push({ kind: 'system', id: 'upWords', category: 'حركة', name: 'تحريك لأعلى', words: mv.upWords || '', access: mv.access || 'public', enabled: mv.enabled !== false, description: 'يرفع اللاعب خطوة لأعلى', settingsKey: 'movement.upWords' });
+  list.push({ kind: 'system', id: 'action_fetch', category: 'أوامر خاصة', name: 'جلب لاعب', words: (st.actionCommands && st.actionCommands.fetch && st.actionCommands.fetch.words) || 'جلب، اجلب، جيب', access: (st.actionCommands && st.actionCommands.fetch && st.actionCommands.fetch.access) || 'public', enabled: !(st.actionCommands && st.actionCommands.fetch && st.actionCommands.fetch.enabled === false), description: 'جلب <الاسم> — يجلب الشخص المذكور بجانبك (للإرجاع اكتب: ارجاع)', settingsKey: 'settings.actionCommands.fetch' });
+  list.push({ kind: 'system', id: 'action_return', category: 'أوامر خاصة', name: 'إرجاع لاعب', words: (st.actionCommands && st.actionCommands.return && st.actionCommands.return.words) || 'ارجاع، ارجع، رجع', access: (st.actionCommands && st.actionCommands.return && st.actionCommands.return.access) || 'public', enabled: !(st.actionCommands && st.actionCommands.return && st.actionCommands.return.enabled === false), description: 'ارجاع أو ارجاع <الاسم> — يرجع اللاعب إلى موقعه الأصلي قبل الجلب', settingsKey: 'settings.actionCommands.return' });
+  list.push({ kind: 'system', id: 'action_hit', category: 'أوامر خاصة', name: 'ضرب لاعب', words: (st.actionCommands && st.actionCommands.hit && st.actionCommands.hit.words) || 'ضرب، اضرب، صفعة', access: (st.actionCommands && st.actionCommands.hit && st.actionCommands.hit.access) || 'public', enabled: !(st.actionCommands && st.actionCommands.hit && st.actionCommands.hit.enabled === false), description: 'ضرب <الاسم> — أنت تسوي رقصة الضرب واللاعب المذكور تسوي رقصة السقوط', settingsKey: 'settings.actionCommands.hit' });
   list.push({ kind: 'system', id: 'downWords', category: 'حركة', name: 'تحريك لأسفل', words: mv.downWords || '', access: mv.access || 'public', enabled: mv.enabled !== false, description: 'ينزل اللاعب خطوة لأسفل', settingsKey: 'movement.downWords' });
   list.push({ kind: 'system', id: 'danceAliases', category: 'رقصات', name: 'بادئات الرقص', words: st.danceAliases || '', access: 'public', enabled: true, description: 'رقصة / رقص / dance', settingsKey: 'danceAliases' });
   list.push({ kind: 'system', id: 'teleportAliases', category: 'انتقال', name: 'بادئات الانتقال', words: st.teleportAliases || '', access: 'public', enabled: true, description: 'روح / انتقل / اذهب / tp / go', settingsKey: 'teleportAliases' });
@@ -176,8 +195,25 @@ function runDoctor(user, problem) {
     }
     if (st.helpWhisper === true) { st.helpWhisper = false; changed = true; note('إظهار قائمة الأوامر في شات الروم', 'حتى لا تفوتك الهمسة'); }
     if (st.ignoreWhispers) { st.ignoreWhispers = false; changed = true; note('تفعيل استقبال الهمسات'); }
-    if (Number(st.cooldownMs) > 600) { st.cooldownMs = 600; changed = true; note('ضبط زمن الانتظار إلى 600ms', 'استجابة أسرع'); }
+    if (Number(st.cooldownMs) > 250 || Number(st.cooldownMs) < 0) { st.cooldownMs = 250; changed = true; note('ضبط زمن الانتظار إلى 250ms', 'استجابة أسرع'); }
+    if (!st.actionCommands) st.actionCommands = {};
+    if (!st.actionCommands.fetch) { st.actionCommands.fetch = { words: 'جلب، اجلب، جيب', access: 'public', enabled: true }; changed = true; }
+    if (!st.actionCommands.return) { st.actionCommands.return = { words: 'ارجاع، ارجع، رجع', access: 'public', enabled: true }; changed = true; }
+    if (!st.actionCommands.hit) { st.actionCommands.hit = { words: 'ضرب، اضرب، صفعة', access: 'public', enabled: true, actorEmoteId: 'emote-slap', victimEmoteId: 'emote-deathdrop' }; changed = true; }
+    if (cfg.movement && cfg.movement.teleportEmote !== false) { cfg.movement.teleportEmote = false; changed = true; note('تعطيل رقصة 11.5 ثانية بعد الانتقال', 'الآن الانتقال لا يسبب أي رقصة إضافية'); }
     if (st.replyMode === 'off') { st.replyMode = 'smart'; changed = true; note('تفعيل ردود البوت'); }
+  }
+
+  // 1.5) أوامر جلب / ارجاع / ضرب
+  if (wants(['جلب', 'اجلب', 'جيب', 'ارجاع', 'ارجع', 'ضرب', 'اضرب', 'صفعه', 'صفعة', 'اسم', 'لاعب'])) {
+    const st = cfg.settings || {};
+    if (!st.actionCommands) st.actionCommands = {};
+    ['fetch', 'return', 'hit'].forEach(function (k) {
+      const def = (DEFAULT_CONFIG.settings.actionCommands || {})[k] || {};
+      st.actionCommands[k] = Object.assign({ access: 'public', enabled: true }, st.actionCommands[k] || {});
+      if (!st.actionCommands[k].words) { st.actionCommands[k].words = def.words || ''; changed = true; }
+    });
+    info('أوامر الأسماء فعّالة: جلب <الاسم> · ارجاع أو ارجاع <الاسم> · ضرب <الاسم>');
   }
 
   // 2) الترحيب باللاعبين
@@ -222,21 +258,26 @@ function runDoctor(user, problem) {
     });
     if (disabled) { changed = true; note('تعطيل ' + disabled + ' رقصة غير مجانية رفضها Highrise'); }
     const active = (cfg.dances || []).filter(function (d) { return d.enabled !== false; }).length;
-    info('الرقصات النشطة حالياً: ' + active + ' — تُكرَّر تلقائياً كل 8 ثوانٍ حتى تكتب «توقف»');
+    info('الرقصات النشطة حالياً: ' + active + ' — تُكرَّر تلقائياً حسب مدتها الحقيقية حتى تكتب «توقف» · والأوامر تعمل فقط عند كتابتها وحدها');
   }
 
-  // 5) حفظ وتطبيق + إعادة تشغيل عند انقطاع الاتصال
+  // 5) حفظ وتطبيق مباشر دون فصل الاتصال أبداً
   if (changed) {
     saveAccount(user, cfg);
     config = cfg;
-    if (!applyLiveConfig(user) && !running) startBot(user);
+    if (running) applyLiveConfig(currentOwner || user);
+    else startBot(user);
     pushLog('🛠️ الطبيب الذكي: تم تطبيق ' + fixes.length + ' إصلاح(ات)', 'info');
     broadcast('status', getState(), true);
   }
   const diag = bot && typeof bot.getDiagnostics === 'function' ? bot.getDiagnostics() : {};
   if (diag.connected === false && running) {
-    startBot(user);
-    note('إعادة تشغيل اتصال البوت', 'كان غير متصل');
+    if (diag.reconnecting) {
+      info('البوت في طور إعادة الاتصال التلقائي الآن — تركناه يكمل دون فرض فصل جديد حتى لا يحدث Multilogin');
+    } else {
+      startBot(currentOwner || user);
+      note('إعادة تشغيل اتصال البوت', 'كان المقبس مغلقاً فعلاً');
+    }
   }
   info('حالة البوت: ' + (status.connected ? 'متصل ✅' : 'غير متصل ⚠️') + ' · الأوامر: ' + (diag.commands || catalogOf(cfg).length) + ' · الرقصات النشطة: ' + (diag.activeDances || (cfg.dances || []).filter(function (d) { return d.enabled !== false; }).length));
   info('نصيغة: Highrise قد يقلب الحروف العربية — البوت الآن يفهم النص الطبيعي والمقلوب بأي صيغة.');
@@ -311,6 +352,7 @@ function isOwner(user) { return String(user || '') === DEFAULT_USER; }
 
 /* ============ إدارة البوت ============ */
 function startBot(owner) {
+  manualStopped = false;
   stopBot(true);
   currentOwner = owner || currentOwner || DEFAULT_USER;
   config = loadAccount(currentOwner);
@@ -335,13 +377,13 @@ function startBot(owner) {
       const entry = Object.assign({ time: new Date().toLocaleTimeString('ar') }, ev || {});
       commandLog.push(entry);
       if (commandLog.length > 300) commandLog.shift();
-      broadcast('command', entry, false);
+      broadcast('command', entry, true);
     },
     onConfigChange: function (newCfg) {
       try {
-        config = newCfg;
-        saveAccount(currentOwner || DEFAULT_USER, config);
-        pushLog('✅ تم حفظ إعدادات الحساب تلقائيًا من داخل اللعبة', 'info');
+        config = Object.assign({}, config || loadAccount(DEFAULT_USER), newCfg);
+        saveAccount(DEFAULT_USER, config);
+        pushLog('✅ تم حفظ إعدادات الحساب تلقائيًا من داخل اللعبة', 'info', true);
         broadcast('status', getState(), true);
       } catch (e) { pushLog('⚠️ تعذّر حفظ إعدادات اللعبة: ' + e.message, 'error'); }
     }
@@ -530,7 +572,7 @@ setInterval(function () {
     startTunnel();
   }
   const cfg = config || loadAccount(currentOwner || DEFAULT_USER);
-  if (!running && cfg && String(cfg.bot.token || '').trim() && String(cfg.bot.roomId || '').trim()) {
+  if (!running && !manualStopped && cfg && String(cfg.bot.token || '').trim() && String(cfg.bot.roomId || '').trim()) {
     pushLog('🔄 مراقب البوت: إعادة تشغيل البوت تلقائياً...');
     startBot(currentOwner || DEFAULT_USER);
   }
@@ -540,13 +582,18 @@ setInterval(function () {
   }
 }, 30000);
 
-// نبضة ذاتية كل 4 دقائق لإبقاء الاستضافة المجانية مستيقظة باستمرار
-setInterval(function () {
-  const http = require('http');
-  const req = http.get('http://127.0.0.1:' + PORT + '/login', function (r) { r.resume(); });
-  req.setTimeout(10000, function () { req.destroy(); });
-  req.on('error', function () {});
-}, 4 * 60 * 1000);
+// نبضة خارجية حقيقية كل 4 دقائق عبر رابط Render العام — تمنع السبات حتى بدون تشغيل جهاز المستخدم
+function selfPingExternal() {
+  try {
+    const base = String(process.env.RENDER_EXTERNAL_URL || 'https://highrise-bot-builder.onrender.com').replace(/\/+$/, '');
+    const mod = base.indexOf('https:') === 0 ? require('https') : require('http');
+    const req = mod.get(base + '/login?keepalive=' + Date.now(), { headers: { 'User-Agent': 'HighriseKeepAlive/1.0' } }, function (r) { r.resume(); });
+    req.setTimeout(15000, function () { req.destroy(); });
+    req.on('error', function () {});
+  } catch (e) {}
+}
+setInterval(selfPingExternal, 4 * 60 * 1000);
+setTimeout(selfPingExternal, 15000);
 
 /* ============ الخادم ============ */
 function readBody(req) {
@@ -689,14 +736,13 @@ const server = http.createServer(async function (req, res) {
     return;
   }
 
-  // تهيئة حساب المستخدم عند أول طلب
-  if (!config && currentOwner !== user) {
-    currentOwner = user;
-    config = loadAccount(user);
+  // إعدادات البوت العامة تخص حساب المالك فقط — لا نغيّرها عند زيارة أي مستخدم آخر
+  if (!config) {
+    currentOwner = DEFAULT_USER;
+    config = loadAccount(DEFAULT_USER);
   }
 
   if (p === '/api/state' && req.method === 'GET') {
-    if (currentOwner !== user) { currentOwner = user; config = loadAccount(user); }
     json(res, 200, Object.assign({ logs: logs.filter(function (e) { return isOwner(user) || !e.ownerOnly; }).slice(-80), manualSteps: MANUAL_STEPS }, isOwner(user) ? getState() : { running: false, status: { connected: false }, tunnel: getTunnelState() }));
     return;
   }
@@ -768,35 +814,58 @@ const server = http.createServer(async function (req, res) {
           body.config.bot = body.config.bot || {};
           body.config.bot.ownerUsername = user;
         }
+        if (!isOwner(user)) {
+          body.config.bot = body.config.bot || {};
+          body.config.bot.token = '';
+          body.config.bot.roomId = '';
+          saveAccount(user, body.config);
+          pushLog('💾 حفظ إعدادات خاصة بالحساب «' + user + '» (بدون المساس ببوت المالك)', 'info', true);
+          json(res, 200, { ok: true, saved: true, applied: false, state: getState() });
+          return;
+        }
+        const prevOwnerCfg = loadAccount(user);
+        body.config.settings = Object.assign({}, prevOwnerCfg.settings || {}, body.config.settings || {});
+        body.config.movement = Object.assign({}, prevOwnerCfg.movement || {}, body.config.movement || {});
+        body.config.settings.actionCommands = Object.assign({}, (prevOwnerCfg.settings && prevOwnerCfg.settings.actionCommands) || {}, (body.config.settings && body.config.settings.actionCommands) || {});
+        if (body.config.movement.teleportEmote === undefined) body.config.movement.teleportEmote = false;
+        const prevBot = (prevOwnerCfg && prevOwnerCfg.bot) || {};
+        if (!String(body.config.bot.token || '').trim() && prevBot.token) body.config.bot.token = prevBot.token;
+        if (!String(body.config.bot.roomId || '').trim() && prevBot.roomId) body.config.bot.roomId = prevBot.roomId;
+        const credChanged = running && isOwner(user) &&
+          ((prevBot.token && String(prevBot.token).trim() !== String(body.config.bot.token).trim()) ||
+           (prevBot.roomId && String(prevBot.roomId).trim() !== String(body.config.bot.roomId).trim()));
         saveAccount(user, body.config);
         config = body.config;
-        if (currentOwner !== user) currentOwner = user;
-        pushLog('💾 تم حفظ إعدادات الحساب «' + user + '»', 'info');
-        if (running && currentOwner === user && isOwner(user)) {
-          if (!String(config.bot.token || '').trim() || !String(config.bot.roomId || '').trim()) {
-            stopBot(true);
-            status.error = 'تم مسح التوكن أو Room ID — أعد إخدالهما للتشغيل';
-            broadcast('status', getState(), true);
-          } else if (!applyLiveConfig(user)) startBot(user);
+        currentOwner = user;
+        pushLog('💾 تم حفظ إعدادات الحساب «' + user + '»', 'info', true);
+        if (running) {
+          if (credChanged) {
+            pushLog('🔑 تغيّر التوكن أو Room ID — إعادة اتصال واحدة لازمة لتطبيقه', 'info', true);
+            startBot(user);
+          } else if (applyLiveConfig(user)) {
+            // تم التطبيق مباشرة دون أي قطع للاتصال
+          } else {
+            pushLog('ℹ️ حُفظت الإعدادات — البوت غير متصل حالياً وسيطبّقها عند اتصاله التلقائي', 'info', true);
+          }
         }
       }
       if (p === '/api/start') startBot(user);
-      else if (p === '/api/stop') stopBot(false);
+      else if (p === '/api/stop') { manualStopped = true; stopBot(false); }
       else if (p === '/api/broadcast') {
         const text = String(body.text || '').trim();
         if (!text) { json(res, 400, { ok: false, error: 'اكتب رسالة أولاً' }); return; }
         if (!bot || !status.connected) { json(res, 400, { ok: false, error: 'البوت غير متصل بالروم' }); return; }
-        bot.sendChat(text.slice(0, 250), body.targetUserId || null);
+        bot.sendChat(text, body.targetUserId || null);
         const entry = { time: new Date().toLocaleTimeString('ar'), type: 'manual_chat', user: 'المالك', text: text.slice(0, 120), ok: true };
-        commandLog.push(entry); if (commandLog.length > 300) commandLog.shift(); broadcast('command', entry, false);
-        pushLog('📢 ' + (body.targetUserId ? 'همس للاعب: ' : 'رسالة للروم: ') + text.slice(0, 120));
+        commandLog.push(entry); if (commandLog.length > 300) commandLog.shift(); broadcast('command', entry, true);
+        pushLog('📢 ' + (body.targetUserId ? 'همس للاعب: ' : 'رسالة للروم: ') + text.slice(0, 120), 'info', true);
       }
       else if (p === '/api/exec') {
         if (!bot || !status.connected) { json(res, 400, { ok: false, error: 'البوت غير متصل بالروم' }); return; }
         const action = String(body.action || '');
         if (action === 'chat') {
           const text = String(body.text || '').trim(); if (!text) { json(res, 400, { ok:false, error:'اكتب رسالة' }); return; }
-          bot.sendChat(text.slice(0,250), body.targetUserId || null);
+          bot.sendChat(text, body.targetUserId || null);
         } else if (action === 'emote') {
           const emoteId = String(body.emoteId || '').trim(); const target = String(body.targetUserId || '').trim();
           if (!emoteId) { json(res, 400, { ok:false, error:'اختر رقصة/إيموت' }); return; }
@@ -813,7 +882,7 @@ const server = http.createServer(async function (req, res) {
           json(res, 400, { ok:false, error:'إجراء غير معروف' }); return;
         }
         const entry = { time: new Date().toLocaleTimeString('ar'), type: 'manual_' + action, user: 'المالك', text: String(body.text || body.emoteId || action).slice(0,120), ok: true };
-        commandLog.push(entry); if (commandLog.length > 300) commandLog.shift(); broadcast('command', entry, false);
+        commandLog.push(entry); if (commandLog.length > 300) commandLog.shift(); broadcast('command', entry, true);
       }
       else if (p === '/api/doctor') {
         const out = runDoctor(user, body.problem || '');
@@ -826,14 +895,37 @@ const server = http.createServer(async function (req, res) {
         const id = String(body.id || '');
         let target = null;
         if (kind === 'system') {
-          const key = String(body.settingsKey || id);
-          const parts = key.split('.');
+          const rawKey = String(body.settingsKey || id);
+          let parts;
+          if (rawKey.indexOf('settings.') === 0) parts = ['settings'].concat(rawKey.slice(9).split('.'));
+          else if (rawKey.indexOf('movement.') === 0 || rawKey.indexOf('bot.') === 0) parts = rawKey.split('.');
+          else if (rawKey.indexOf('actionCommands.') === 0) parts = ['settings'].concat(rawKey.split('.'));
+          else parts = ['settings', rawKey];
+
           let obj = cfg;
-          for (let i = 0; i < parts.length - 1; i++) { obj = obj[parts[i]] = obj[parts[i]] || {}; }
-          obj[parts[parts.length - 1]] = String(body.words || '').slice(0, 500);
-          if (key === 'bot.welcomeMessage') cfg.settings.welcomeOnJoin = body.enabled !== false;
-          if (key === 'movement.upWords' || key === 'movement.downWords') cfg.movement.enabled = body.enabled !== false;
-          target = { key: key };
+          for (let i = 0; i < parts.length - 1; i++) {
+            if (!obj[parts[i]] || typeof obj[parts[i]] !== 'object') obj[parts[i]] = {};
+            obj = obj[parts[i]];
+          }
+          const lastKey = parts[parts.length - 1];
+          const fullPath = parts.join('.');
+          if (parts[1] === 'actionCommands' && parts[0] === 'settings') {
+            const prevObj = (obj[lastKey] && typeof obj[lastKey] === 'object') ? obj[lastKey] : {};
+            const nextObj = {
+              words: body.words != null ? String(body.words).slice(0, 500) : (prevObj.words || ''),
+              access: body.access != null ? (['public', 'vip', 'owner'].indexOf(body.access) !== -1 ? body.access : 'public') : (prevObj.access || 'public'),
+              enabled: body.enabled != null ? body.enabled !== false : prevObj.enabled !== false
+            };
+            if (prevObj.actorEmoteId) nextObj.actorEmoteId = prevObj.actorEmoteId;
+            if (prevObj.victimEmoteId) nextObj.victimEmoteId = prevObj.victimEmoteId;
+            obj[lastKey] = nextObj;
+            target = Object.assign({ key: fullPath }, nextObj);
+          } else {
+            obj[lastKey] = String(body.words != null ? body.words : '').slice(0, 500);
+            if (fullPath === 'bot.welcomeMessage') cfg.settings.welcomeOnJoin = body.enabled !== false;
+            if (fullPath === 'movement.upWords' || fullPath === 'movement.downWords') cfg.movement.enabled = body.enabled !== false;
+            target = { key: fullPath, words: obj[lastKey], enabled: body.enabled !== false, access: body.access || 'public' };
+          }
         } else {
           const arrName = kind === 'dance' ? 'dances' : kind === 'destination' ? 'destinations' : 'customCommands';
           const arr = cfg[arrName] || [];
@@ -842,7 +934,7 @@ const server = http.createServer(async function (req, res) {
           if (body.name != null) target.name = String(body.name).slice(0, 80);
           if (body.words != null) target.words = String(body.words).slice(0, 300);
           if (body.enabled != null) target.enabled = body.enabled !== false;
-          if (body.access != null) target.access = body.access === 'vip' ? 'vip' : 'public';
+          if (body.access != null) target.access = ['vip', 'owner'].indexOf(body.access) !== -1 ? body.access : 'public';
         }
         saveAccount(user, cfg);
         config = cfg;

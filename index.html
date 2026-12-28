@@ -557,9 +557,9 @@
         </div>
         <div class="form-grid" style="margin-top:10px">
           <label class="switch"><input type="checkbox" id="catEnabled" checked /><span>مفعّل</span></label>
-          <label class="field"><span>الوصول</span><select id="catAccess"><option value="public">عام</option><option value="vip">VIP</option></select></label>
+          <label class="field"><span>الوصول</span><select id="catAccess"><option value="public">عام للجميع</option><option value="vip">VIP فقط</option><option value="owner">المالك فقط</option></select></label>
         </div>
-        <p class="hint-box">البوت يفهم الصيغة بأي ترتيب ومع قلب الحروف العربية وأخطاء الإملاء، لكن يمكنك إضافة أي كلمة أو رقم تريده هنا.</p>
+        <p class="hint-box">الأوامر تعمل عند كتابتها وحدها (أو «الأمر + اسم اللاعب» لأوامر جلب وضرب) بصيغتها السليمة أو المقلوبة أو أشكال العرض العربية — ولا تُنفّذ من داخل الجمل.</p>
         <div class="form-actions"><button class="btn btn-primary" id="btnCatSave">💾 حفظ وتطبيق فوراً</button><button class="btn btn-soft" id="btnCatCancel">إلغاء</button></div>
       </div>
     </section>
@@ -620,7 +620,7 @@
           <div class="sim-chat" id="simChat"></div>
           <div class="sim-input-row">
             <input type="text" id="simName" value="تستر" placeholder="اسم اللاعب" style="max-width:110px" />
-            <input type="text" id="simInput" placeholder="اكتب أمراً مثل: فوق / تحت / 1 / ط2 / مساعدة" />
+            <input type="text" id="simInput" placeholder="جرّب: توقف / اوامر / جلب AmjedKd / ضرب AmjedKd / 1" />
             <button class="btn btn-primary" id="btnSimSend">إرسال ↵</button>
           </div>
           <div class="chips" id="simChips"></div>
