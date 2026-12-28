@@ -23,6 +23,11 @@ const DEFAULT_USER = process.env.BOT_USER || 'AmjedKd';
 const DEFAULT_PASS = process.env.BOT_PASS || 'bab2001dz555';
 const USERS_PATH = path.join(ACCOUNTS_DIR, '_users.json');
 
+// جلسة ثابتة عبر إعادة النشر (الاستضافة السحابية لا تحفظ الملفات)
+const SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256')
+  .update('highrise-bot-builder:' + DEFAULT_USER + ':' + DEFAULT_PASS).digest('hex');
+try { fs.writeFileSync(SECRET_PATH, SECRET, { mode: 0o600 }); } catch (e) {}
+
 global.window = global;
 require('./config-default.js');
 const DEFAULT_CONFIG = global.DEFAULT_CONFIG;
@@ -38,8 +43,6 @@ const MIME = {
 };
 
 fs.mkdirSync(ACCOUNTS_DIR, { recursive: true });
-const SECRET = fs.existsSync(SECRET_PATH) ? fs.readFileSync(SECRET_PATH, 'utf8') : crypto.randomBytes(32).toString('hex');
-if (!fs.existsSync(SECRET_PATH)) fs.writeFileSync(SECRET_PATH, SECRET, { mode: 0o600 });
 
 function hashPass(pass, salt) { return crypto.scryptSync(String(pass || ''), salt, 32).toString('hex'); }
 function safeEq(a, b) { const aa = Buffer.from(String(a)); const bb = Buffer.from(String(b)); return aa.length === bb.length && crypto.timingSafeEqual(aa, bb); }
