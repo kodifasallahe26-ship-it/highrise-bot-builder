@@ -409,6 +409,14 @@ setInterval(function () {
   }
 }, 30000);
 
+// نبضة ذاتية كل 4 دقائق لإبقاء الاستضافة المجانية مستيقظة باستمرار
+setInterval(function () {
+  const http = require('http');
+  const req = http.get('http://127.0.0.1:' + PORT + '/login', function (r) { r.resume(); });
+  req.setTimeout(10000, function () { req.destroy(); });
+  req.on('error', function () {});
+}, 4 * 60 * 1000);
+
 /* ============ الخادم ============ */
 function readBody(req) {
   return new Promise(function (resolve, reject) {

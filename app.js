@@ -330,12 +330,18 @@
   function saveDest() {
     const words = $('#destWords').value.trim();
     if (!words) { toast('لازم تكتب الكلمة التي ستُقال في الروم', true); return; }
+    const x = Math.max(0, Math.floor(Number($('#destX').value) || 0));
+    const y = Math.max(0, Math.floor(Number($('#destY').value) || 0));
+    const z = Math.max(0, Math.floor(Number($('#destZ').value) || 0));
+    if (x === 0 && y === 0 && z === 0 && !confirm('الإحداثيات (0, 0, 0) لن تنقلك لأي مكان! غالباً لم يتم التقاط موقع اللاعب. هل تريد الحفظ مع ذلك؟')) {
+      return;
+    }
     const data = {
       name: $('#destName').value.trim() || wordsArray(words)[0] || 'وجهة',
       words: words,
-      x: Math.max(0, Math.floor(Number($('#destX').value) || 0)),
-      y: Math.max(0, Math.floor(Number($('#destY').value) || 0)),
-      z: Math.max(0, Math.floor(Number($('#destZ').value) || 0)),
+      x: x,
+      y: y,
+      z: z,
       facing: $('#destFacing').value,
       reply: $('#destReply').value.trim(),
       sensitive: $('#destSensitive').checked,
