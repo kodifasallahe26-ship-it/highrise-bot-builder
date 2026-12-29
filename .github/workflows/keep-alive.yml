@@ -1,0 +1,23 @@
+name: Keep Render site & bots awake
+
+# يوقظ موقع Render المجاني تلقائياً من سيرفرات GitHub (بلا حاجة لجهاز المالك)
+# جدولتان بفارق دقائق حتى لا تصل الخدمة المجانية لـ15 دقيقة خمول أبداً
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+    - cron: '3-59/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping Highrise Bot Builder
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -sS -L --max-time 35 -o /dev/null -w "%{http_code}" "https://highrise-bot-builder.onrender.com/login" || echo "000")
+            echo "Attempt $i -> HTTP $code"
+            if [ "$code" = "200" ]; then break; fi
+            sleep 10
+          done
