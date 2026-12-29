@@ -54,6 +54,8 @@
     const lastStopAt = new Map();
     const pendingActionTimers = new Map();
     const pendingTeleport = new Map();
+    const runtimeSwap = new Map(); // origEmoteId -> free fallback picked at runtime after server rejection
+    let replyCapture = null;       // used by panel command runner to show bot replies
     let loopGeneration = 1;
     let lastWarnAt = 0;  // targetUserId -> {emoteId, at}
     const pending = new Map();     // rid -> {resolve, reject, timer}
@@ -330,6 +332,16 @@
         else setTimeout(function () { send(payload); }, delay);
       });
     }
+    // إرسال فوري بلا طابور انتظار (يُستخدم لرد «توقف» حتى لا يتأخر خلف الرسائل المجدولة)
+    function sendChatNow(text, userId) {
+      if (!text) return;
+      splitMessage(String(text), 245).forEach(function (chunk) {
+        const payload = { _type: 'ChatRequest', message: chunk };
+        if (userId) payload.whisper_target_id = String(userId);
+        send(payload);
+      });
+      nextChatSlotAt = Math.max(nextChatSlotAt, Date.now() + 200);
+    }
     // مدد الإيموتات الحقيقية من كتالوج Highrise لضمان تكرار الرقصة دون قطعها في منتصفها
     const EMOTE_DURATIONS = (function () {
       const map = Object.create(null);
@@ -344,6 +356,15 @@
           const free = require('./free-emotes.js');
           if (free && Array.isArray(free.FREE_EMOTES)) free.FREE_EMOTES.forEach(function (e) { if (e && e.id && e.duration) map[e.id] = Number(e.duration); });
         }
+      } catch (e) {}
+      // مدد إضافية من الكتالوج الموحّد (428 رقصة) المرفق بالإعدادات
+      try {
+        if (cfg && cfg.emoteDurations && typeof cfg.emoteDurations === 'object') {
+          Object.keys(cfg.emoteDurations).forEach(function (id) { const v = Number(cfg.emoteDurations[id]); if (v > 0) map[id] = v; });
+        }
+      } catch (e) {}
+      try {
+        dances.forEach(function (d) { if (d && d.emoteId && d.duration && !map[d.emoteId]) map[d.emoteId] = Number(d.duration); });
       } catch (e) {}
       return map;
     })();
@@ -361,8 +382,10 @@
         pickFreeReplacement: function (seed) { return seed; }
       };
     })();
-    function guardDanceEmote(emoteId, seed) {
-      return FREE_API.guardFreeEmote(emoteId, seed || emoteId);
+    function guardDanceEmote(emoteId) {
+      // لا نستبدل أي إيموت حقيقي مسبقاً: كل الرقصات الحقيقية تُرسل كما هي،
+      // وإن رفضها السيرفر (not free / owned by target) نستبدلها وقت التشغيل فقط بحركة مجانية دون إيقاف الحلقة.
+      return String(emoteId || '');
     }
 
     // مقارنة الأمر كاملاً فقط (لا مطابقة داخل جملة!) مع دعم الأشكال المقلوبة وكلمة «ال»
@@ -492,28 +515,31 @@
         const src = allV[vi];
         if (!src) return;
         const toks = src.trim().split(/\s+/).filter(Boolean);
-        if (!toks.length || toks.length > 3) return; // أكثر من 3 كلمات = جملة كلام، لا أمر أبداً
+        if (!toks.length || toks.length > 6) return; // أكثر من 6 كلمات = جملة كلام، لا أمر أبداً
 
-        // «ارجاع لاعب امجد» أو «جلب لاعب امجد» (3 كلمات مع كلمة «لاعب» حرفياً في الوسط)
-        if (toks.length === 3) {
-          if (normalize(toks[1]) !== 'لاعب') return;
-          const e3 = matchFirstWord(toks[0]);
-          if (e3 && isPlausibleUsernameToken(toks[2])) push(e3.key, toks[2].replace(/^[@#]/, ''), e3.ac);
+        // كلمة واحدة: الأمر وحده
+        if (toks.length === 1) {
+          const e1 = matchFirstWord(toks[0]);
+          if (e1) push(e1.key, '', e1.ac);
           return;
         }
 
-        // كلمتان: <الأمر> <الاسم>
-        if (toks.length === 2) {
-          const e2 = matchFirstWord(toks[0]);
-          if (e2 && isPlausibleUsernameToken(toks[1])) push(e2.key, toks[1].replace(/^[@#]/, ''), e2.ac);
-          return;
-        }
-
-        // كلمة واحدة: الأمر وحده (لا نقبل إلا النص الطبيعي أو عكس حروفه الكامل — ودون كلمات إضافية)
-        const e1 = matchFirstWord(toks[0]);
-        if (e1) {
-          // لا نسمح لمطابقة كلمة معكوسة (مثل «بلج») بإسقاط اسم مفترض — كلمة الأمر وحدها تعني arg فارغ
-          push(e1.key, '', e1.ac);
+        // كلمتان أو أكثر: <الأمر> <اسم اللاعب/البوت>
+        // يدعم الأسماء متعددة الكلمات مثل «بوت الروم» أو «جلب لاعب امجد»؛
+        // وإن لم يوجد لاعب بهذا الاسم المتعدد تُتجاهل الرسالة بصمت لاحقاً (ليست أمراً)
+        const eN = matchFirstWord(toks[0]);
+        if (!eN) return;
+        let rest = toks.slice(1);
+        if (rest.length >= 2 && normalize(rest[0]) === 'لاعب') rest = rest.slice(1);
+        if (!rest.length || rest.length > 4) return;
+        if (!rest.every(function (t) { return isPlausibleUsernameToken(t); })) return;
+        const argRaw = rest.join(' ').replace(/^[@#]/, '');
+        // الاسم المفرد أولاً ثم الاسم المتعدد (لبقة الترتيب في resolveTargetFromCmd)
+        if (rest.length === 1) push(eN.key, argRaw, eN.ac);
+        else {
+          // جرّب الكلمة الأولى كاسم مفرد أولاً (سلوك قديم: «ضرب امجد شكرا» → امجد)، ثم الاسم الكامل
+          push(eN.key, rest[0].replace(/^[@#]/, ''), eN.ac);
+          push(eN.key, argRaw, eN.ac);
         }
       });
       return out;
@@ -781,7 +807,9 @@
     }
 
     function reply(text, user, sensitive) {
-      if (!text || settings.replyMode === 'off') return;
+      if (!text) return;
+      if (replyCapture) { try { replyCapture.push(String(text)); } catch (e) {} }
+      if (settings.replyMode === 'off') return;
       const mode = settings.replyMode || 'smart';
       const asWhisper = !user || !user._panel ? (mode === 'smart' ? !!sensitive : mode === 'whisper') : false;
       sendChat(String(text), asWhisper && user ? user.id : null);
@@ -830,7 +858,8 @@
     function emoteDurationMs(emoteId) {
       const custom = Number(settings.danceRepeatMs);
       if (Number.isFinite(custom) && custom >= 1000) return Math.round(custom);
-      const sec = Number(EMOTE_DURATIONS[emoteId]) || 0;
+      let sec = Number(EMOTE_DURATIONS[emoteId]) || 0;
+      if (!sec) { const defD = dances.find(function (d) { return d && d.emoteId === emoteId && Number(d.duration) > 0; }); if (defD) sec = Number(defD.duration); }
       // مدة الحركة الحقيقية بالكامل + هامش 150ms حتى لا تقطع الإيموت في منتصفها ولا تتوقف أبداً
       if (sec >= 0.8) return Math.max(1100, Math.round(sec * 1000) + 150);
       return 3200;
@@ -840,21 +869,14 @@
       if (!emoteId || !userId) return;
       const o = (typeof opts === 'string') ? { danceId: opts } : (opts || {});
       const seed = o.seed || o.danceId || String(emoteId);
-      const safeId = guardDanceEmote(emoteId, seed);
-      if (safeId !== emoteId && !o.custom) {
-        const def0 = dances.find(function (d) { return (d.id || '') === o.danceId || d.emoteId === emoteId; });
-        if (def0) {
-          def0.emoteId = safeId;
-          refreshCommands();
-          persistConfig();
-          log('⛔→✅ استُبدلت رقصة غير مجانية بمجانية تلقائياً:', emoteId, '→', safeId, '(' + (def0.name || def0.words) + ')');
-        }
-      }
+      const origId = String(emoteId);
+      // لو رفض السيرفر هذا الإيموت سابقاً (not free / owned) نستخدم البديل المجاني المسجّل دون تغيير الإعدادات
+      const send0 = runtimeSwap.get(origId) || origId;
       stopDanceLoop(userId);
-      playEmote(safeId, userId);
-      const period = emoteDurationMs(safeId);
+      playEmote(send0, userId);
+      const period = emoteDurationMs(send0);
       const gen = (loopGeneration++);
-      danceLoops.set(userId, { timer: null, emoteId: safeId, seed: seed, danceId: o.danceId || '', custom: !!o.custom, gen: gen, period: period });
+      danceLoops.set(userId, { timer: null, emoteId: send0, origEmoteId: origId, seed: seed, danceId: o.danceId || '', custom: !!o.custom, gen: gen, period: period });
       function tick() {
         const cur = danceLoops.get(userId);
         if (!cur || cur.gen !== gen) return;
@@ -864,9 +886,9 @@
           const def = dances.find(function (d) { return (d.id || '') === cur.danceId; });
           if (def && def.enabled === false) { danceLoops.delete(userId); return; }
         }
-        const sendId = guardDanceEmote(cur.emoteId, cur.seed || cur.danceId || cur.emoteId);
-        cur.emoteId = sendId;
-        playEmote(sendId, userId);
+        const mapped = runtimeSwap.get(cur.origEmoteId) || cur.origEmoteId;
+        if (mapped !== cur.emoteId) { cur.emoteId = mapped; cur.period = emoteDurationMs(mapped); }
+        playEmote(mapped, userId);
         cur.timer = setTimeout(tick, cur.period);
       }
       const rec = danceLoops.get(userId);
@@ -898,7 +920,7 @@
     }
 
     function teleport(userId, dest) {
-      if (!userId || !dest) return;
+      if (!userId || !dest) return false;
       return send({
         _type: 'TeleportRequest',
         user_id: userId,
@@ -909,6 +931,15 @@
           facing: cleanFacing(dest.facing)
         }
       });
+    }
+    // انتقال فوري مباشر: حزمة TeleportRequest واحدة فقط إلى نفس الإحداثيات المحفوظة بلا أي حركة تدريجية
+    function directTeleport(userId, dest) {
+      if (!userId || !dest) return null;
+      const d = { x: validCoord(dest.x), y: validCoord(dest.y), z: validCoord(dest.z), facing: cleanFacing(dest.facing) };
+      stopDanceForUser(userId);
+      teleport(userId, d);
+      positions.set(userId, d);
+      return d;
     }
 
     const VALID_REACTIONS = ['clap', 'heart', 'thumbs', 'wave', 'wink'];
@@ -1000,8 +1031,11 @@
       };
       const fromCache = function () {
         const map = new Map();
-        userNames.forEach(function (uname, id) { if (id !== botUserId && uname) map.set(id, { id: id, username: uname, position: positions.get(id) || null }); });
-        positions.forEach(function (pos, id) { if (id !== botUserId && !map.has(id)) map.set(id, { id: id, username: userNames.get(id) || '', position: pos }); });
+        userNames.forEach(function (uname, id) { if (uname) map.set(id, { id: id, username: uname, position: positions.get(id) || null }); });
+        positions.forEach(function (pos, id) { if (!map.has(id)) map.set(id, { id: id, username: userNames.get(id) || (id === botUserId ? String(botCfg.name || 'Bot') : ''), position: pos }); });
+        // البوت نفسه موجود دائماً في الروم باسمه حتى لو لم يُرجع list الروم اسمه
+        if (botUserId && !map.has(botUserId)) map.set(botUserId, { id: botUserId, username: userNames.get(botUserId) || String(botCfg.name || 'Bot'), position: positions.get(botUserId) || null });
+        else if (botUserId && map.has(botUserId) && !map.get(botUserId).username) map.get(botUserId).username = userNames.get(botUserId) || String(botCfg.name || 'Bot');
         return map;
       };
       let found = matchIn(Array.from(fromCache().values()));
@@ -1019,12 +1053,22 @@
         const a = cleanUsernameQuery(c.arg || '');
         if (args.indexOf(a) === -1) args.push(a);
       });
-      for (let i = 0; i < args.length; i++) {
-        if (!args[i]) continue;
-        const u = await resolveRoomUser(args[i], i === 0);
-        if (u) return { target: u, argUsed: args[i] };
+      // ترتيب المحاولات: الأسماء الكاملة (التي تحتوي مسافة) أولاً لأنها أدق، ثم المفردة
+      const order = args.map(function (a, i) { return { a: a, i: i }; }).sort(function (x, y) {
+        const xm = /\s/.test(x.a) ? 0 : 1, ym = /\s/.test(y.a) ? 0 : 1;
+        return xm !== ym ? xm - ym : x.i - y.i;
+      });
+      let refreshed = false;
+      for (let k = 0; k < order.length; k++) {
+        const a = order[k].a;
+        if (!a) continue;
+        const u = await resolveRoomUser(a, !refreshed);
+        if (!refreshed) refreshed = true;
+        if (u) return { target: u, argUsed: a };
       }
-      return { target: null, argUsed: args[0] || '' };
+      // غير موجود: نُعيد آخر مرشح متعدد الكلمات إن وُجد (ليُتجاهل بصمت)، وإلا المفرد
+      const multi = args.find(function (a) { return /\s/.test(a); });
+      return { target: null, argUsed: multi || args[0] || '' };
     }
 
     // مواقع اللاعبين قبل جلبهم (لأمر «ارجاع»)
@@ -1052,6 +1096,8 @@
       }
       const target = picked.target;
       if (!target) {
+        // اسم متعدد الكلمات غير موجود (جملة عادية تبدأ بفعل مثل «جلب انتباهي...»): تجاهل بصمت
+        if (/\s/.test(argClean)) return;
         reply('❌ لم أجد اللاعب «' + argClean.slice(0, 40) + '» في الروم حالياً. تأكد من الاسم تماماً.', caller, false);
         emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'fetch', name: argClean, ok: false });
         return;
@@ -1094,6 +1140,7 @@
         const picked = await resolveTargetFromCmd(caller, cmdObj, arg);
         const target = picked.target;
         if (!target) {
+          if (/\s/.test(argClean)) return;
           reply('❌ اللاعب «' + argClean.slice(0, 40) + '» غير موجود في الروم الآن.', caller, false);
           emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'return', name: argClean, ok: false });
           return;
@@ -1135,28 +1182,16 @@
       }
       const target = picked.target;
       if (!target) {
+        if (/\s/.test(argClean)) return;
         reply('❌ لم أجد اللاعب «' + argClean.slice(0, 40) + '» في الروم لأضربه. تأكد من الاسم.', caller, false);
         emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'hit', name: argClean, ok: false });
         return;
       }
-      if (target.id === botUserId) {
-        reply('لا تضربني! 😅 أنا بوت.', caller, false);
-        return;
-      }
-      let targetPos = positions.get(target.id) || target.position;
-      if (!targetPos) { await refreshPositions(true); targetPos = positions.get(target.id); }
-      if (!targetPos) targetPos = positions.get(caller.id) || null;
-
+      // ملاحظة: الضرب بلا انتقال — الضارب يبقى في مكانه تماماً
       // نوقف أي رقصة متكررة لدى الطرفين حتى تظهر رقصة الضرب والسقوط بوضوح
       stopDanceLoop(caller.id);
       stopDanceLoop(target.id);
 
-      // ينتقل الضارب بجانب الشخص المذكور
-      if (targetPos) {
-        const beside = spotBeside(targetPos, 1.3);
-        teleport(caller.id, beside);
-        positions.set(caller.id, beside);
-      }
       const actorEmote = ac.actorEmoteId || 'emote-slap';
       const victimEmote = ac.victimEmoteId || 'emote-deathdrop';
       // رقصة الضرب للاعب الذي كتب الأمر، ورقصة السقوط للاعب الذي كُتب اسمه
@@ -1182,16 +1217,26 @@
     let commands = buildCommands();
     function refreshCommands() { commands = buildCommands(); }
 
-    function updateConfig(newCfg) {
+    function updateConfig(newCfg, opts) {
       if (!newCfg || typeof newCfg !== 'object') return;
+      const keep = !!(opts && opts.keepConnection);
       cfg = Object.assign({}, cfg, newCfg);
+      const prevCred = { token: token, roomId: roomId };
       if (newCfg.bot) Object.keys(botCfg).forEach(function(k){ delete botCfg[k]; });
       if (newCfg.bot) Object.assign(botCfg, newCfg.bot);
+      if (keep) {
+        // البوت الإضافي يبقى في غرفته وتوكنه — لا يُستبدلان بإعدادات البوت الرئيسي أبداً
+        botCfg.token = prevCred.token;
+        botCfg.roomId = prevCred.roomId;
+      }
       if (newCfg.settings) { Object.keys(settings).forEach(function(k){ delete settings[k]; }); Object.assign(settings, newCfg.settings); }
       if (newCfg.movement) { Object.keys(moveCfg).forEach(function(k){ delete moveCfg[k]; }); Object.assign(moveCfg, newCfg.movement); }
       if (Array.isArray(newCfg.dances)) { dances.length = 0; newCfg.dances.forEach(function (d) { dances.push(d); }); }
       if (Array.isArray(newCfg.destinations)) { destinations.length = 0; newCfg.destinations.forEach(function (d) { destinations.push(d); }); }
       if (Array.isArray(newCfg.customCommands)) { customCommands.length = 0; newCfg.customCommands.forEach(function (c) { customCommands.push(c); }); }
+      if (newCfg.emoteDurations && typeof newCfg.emoteDurations === 'object') {
+        Object.keys(newCfg.emoteDurations).forEach(function (id) { const v = Number(newCfg.emoteDurations[id]); if (v > 0) EMOTE_DURATIONS[id] = v; });
+      }
       refreshCommands();
       log('🔄 تم تطبيق الإعدادات والأوامر مباشرة دون إعادة اتصال');
     }
@@ -1238,14 +1283,50 @@
         }
       }
 
-      // save teleport at current player position
-      let r = m(new RegExp('^(?:ضع|سجل|حفظ|اضف|ضيف|اضافه|add|save|set)\\s+(?:انتقال|نقطة|نقطه|مكان|tp|teleport)\\s+(\\S+)(?:\\s+هنا)?$', 'i'));
-      if (r) {
-        const name = r[1].trim();
+      // ===== حفظ الانتقال مباشرة: «حفظ موقع الانتقال» أو «حفظ <اسم>» أو «حفظ انتقال <اسم>» =====
+      // يُحفظ فوراً في نفس إحداثيات اللاعب، وأي كتابة للاسم أو «اذهب <اسم>» أو «الانتقال» تنقل مباشرة بحزمة واحدة
+      const saveDestNow = function (rawName, rawAccess) {
+        let name = String(rawName || '').trim().replace(/^[@#«"']+|[»"']+$/g, '');
+        if (!name) return null;
+        if (name.length > 40) name = name.slice(0, 40);
         const pos = positions.get(user.id);
-        if (!pos) { refreshPositions(true).catch(function(){}); return { reply: 'ما لقيت موقعك الآن. تحرك خطوة ثم أعد المحاولة.', sensitive: true }; }
-        pendingTeleport.set(user.id, { name: name, x: pos.x, y: pos.y, z: pos.z, facing: pos.facing, ts: Date.now() });
-        return { reply: '📍 تم التقاط موقع "' + name + '" (' + pos.x + ',' + pos.y + ',' + pos.z + '). هل تريده عام أم VIP؟ اكتب: عام أو VIP (أو الغاء)', sensitive: true };
+        if (!pos) { refreshPositions(true).catch(function () {}); return { reply: 'ما لقيت موقعك الآن. تحرك خطوة ثم أعد المحاولة.', sensitive: true }; }
+        const acc = /^(?:vip|خاص|مميز)$/i.test(String(rawAccess || '')) ? 'vip' : 'public';
+        const nName = normalize(name);
+        let dest = destinations.find(function (d) { return normalize(d.name) === nName || wordList(d.words).some(function (w) { return w === nName || canonStr(w) === canonStr(nName); }); });
+        if (!dest) {
+          dest = { id: 't' + Date.now().toString(36), name: name, words: name, x: 0, y: 0, z: 0, facing: 'FrontRight', reply: 'تم نقلك إلى ' + name + ' ✅', access: acc, enabled: true };
+          destinations.push(dest);
+        }
+        dest.x = validCoord(pos.x); dest.y = validCoord(pos.y); dest.z = validCoord(pos.z); dest.facing = cleanFacing(pos.facing);
+        dest.access = acc; dest.enabled = true;
+        if (!dest.words) dest.words = name;
+        pendingTeleport.delete(user.id);
+        refreshCommands();
+        persistConfig();
+        const how = name === 'الانتقال' ? 'اكتب «الانتقال»' : ('اكتب «' + name + '» أو «اذهب ' + name + '»');
+        return { reply: '✅ تم حفظ الانتقال "' + name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') — ' + how + ' للانتقال المباشر الفوري' + (acc === 'vip' ? ' (VIP فقط ⭐)' : ''), sensitive: true };
+      };
+      const ACCESS_SUFFIX = '(?:\\s+(vip|خاص|مميز|عام|public|عادي))?';
+      let r = null;
+      // (أ) بدون اسم: حفظ موقع الانتقال / احفظ موقع الانتقال هنا / حفظ الانتقال
+      if (/^(?:حفظ|احفظ|سجل|سجل|save)\s+(?:موقع\s+|مكان\s+|نقطه\s+|نقط\s+)?الانتقال(?:\s+هنا)?$/i.test(low)) {
+        return saveDestNow('الانتقال', 'public');
+      }
+      // (ب) مع اسم صريح بعد انتقال/نقطة/مكان/موقع: حفظ انتقال ط3، اضف انتقال ط3 هنا vip
+      r = low.match(new RegExp('^(?:ضع|سجل|حفظ|احفظ|اضف|ضيف|اضافه|add|save|set)\\s+(?:انتقال|نقطه|نقط|مكان|موقع|tp|teleport|spot|point)\\s+(\\S+)(?:\\s+هنا)?' + ACCESS_SUFFIX + '$', 'i'));
+      if (r) {
+        let nm = r[1], acc = r[2] || '';
+        if (/^(?:vip|خاص|مميز|عام|public|عادي)$/i.test(nm)) { acc = nm; nm = ''; }
+        if (nm && nm !== 'هنا') return saveDestNow(nm, acc);
+      }
+      // (ج) صيغة قصيرة: حفظ <اسم> [vip] — نتجنب التقاط «حفظ مميز/مشرف ...» الخاصة بأوامر أخرى
+      r = low.match(new RegExp('^(?:حفظ|احفظ|سجل|سجل|save)\\s+(\\S+)' + ACCESS_SUFFIX + '$', 'i'));
+      if (r) {
+        const nm = r[1];
+        if (!/^(?:مميز|مميزين|vip|مشرف|مشرفين|ادمن|ادمنيه|اداريين|admin|admins)$/i.test(nm)) {
+          return saveDestNow(nm, r[2] || '');
+        }
       }
 
       // VIP management — عربي بدون همزات + مرادفات «مميز» + إنجليزي، والاسم توكن واحد فقط (\S+)
@@ -1310,7 +1391,80 @@
       return null;
     }
 
-    function handleChat(user, message, isWhisper) {
+    // ===== الترحيب عند الدخول والوداع عند الخروج حسب الفئة =====
+    const WELCOME_KEY_BY_ROLE = { owner: 'welcomeOwner', roomOwner: 'welcomeRoomOwner', admin: 'welcomeAdmin', vip: 'welcomeVip', 'public': 'welcomePublic' };
+    const FAREWELL_KEY_BY_ROLE = { owner: 'farewellOwner', roomOwner: 'farewellRoomOwner', admin: 'farewellAdmin', vip: 'farewellVip', 'public': 'farewellPublic' };
+    const recentJoins = new Map();
+
+    function memberRole(user) {
+      if (!user) return 'public';
+      const ownerName = normalize(botCfg.ownerUsername || '');
+      if (ownerName && normalize(user.username || '') === ownerName) return 'owner';
+      if (roomOwnerId && user.id && user.id === roomOwnerId) return 'roomOwner';
+      if (hasName(settings.botAdmins || [], user)) return 'admin';
+      if (hasName(settings.vipUsers || [], user)) return 'vip';
+      return 'public';
+    }
+    function pickMessageLine(pool) {
+      const lines = String(pool || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+      if (!lines.length) return '';
+      return lines[Math.floor(Math.random() * lines.length)];
+    }
+    function greetingFor(kind, user) {
+      const role = memberRole(user);
+      const map = kind === 'farewell' ? FAREWELL_KEY_BY_ROLE : WELCOME_KEY_BY_ROLE;
+      let pool = settings[map[role]];
+      // لو رسالة الفئة فارغة نرجع لرسائل العامة ثم لرسالة الترحيب القديمة
+      if ((!pool || !String(pool).trim()) && role !== 'public') pool = settings[map['public']];
+      if (!pool || !String(pool).trim()) pool = kind === 'farewell' ? '👋 مع السلامة {name}!' : String(botCfg.welcomeMessage || 'أهلاً بك يا {name} 👋');
+      let msg = pickMessageLine(pool);
+      if (!msg) msg = kind === 'farewell' ? '👋 مع السلامة {name}!' : 'أهلاً بك يا {name} 👋';
+      const uname = String((user && (user.username || user.name)) || 'لاعب');
+      if (msg.indexOf('{name}') === -1 && msg.indexOf('%name%') === -1) msg += (kind === 'farewell' ? ' — مع السلامة ' : ' — أهلاً بك ') + uname;
+      return msg.replace(/\{name\}|%name%/g, uname);
+    }
+    function sendGreeting(kind, user, opts) {
+      if (!user || !user.id) return null;
+      if (kind === 'welcome' && user.id === botUserId) return null;
+      const o = opts || {};
+      const msg = greetingFor(kind, user);
+      if (!msg) return null;
+      const whisper = !!o.whisper;
+      const chunks = splitMessage(msg, 245);
+      chunks.forEach(function (chunk, i) {
+        const target = whisper ? user.id : null;
+        if (i === 0) sendChat(chunk, target);
+        else setTimeout(function () { sendChat(chunk, target); }, i * 400);
+      });
+      return msg;
+    }
+    function handleUserJoined(data) {
+      if (!data || !data.user || !data.user.id) return;
+      const uid = data.user.id;
+      if (uid === botUserId) return;
+      if (data.user.username) userNames.set(uid, data.user.username);
+      const now = Date.now();
+      if (recentJoins.get(uid) && now - recentJoins.get(uid) < 4000) return; // منع تكرار الترحيب لو تكرر الحدث
+      recentJoins.set(uid, now);
+      if (recentJoins.size > 300) { const k = recentJoins.keys().next().value; recentJoins.delete(k); }
+      if (settings.welcomeOnJoin === false) return;
+      sendGreeting('welcome', data.user, { whisper: settings.welcomeWhisper === true });
+      log('👋 ترحيب باللاعب:', data.user.username || uid, '(' + memberRole(data.user) + ')');
+    }
+    function handleUserLeft(data) {
+      if (!data || !data.user || !data.user.id) return;
+      const uid = data.user.id;
+      const uname = data.user.username || userNames.get(uid) || '';
+      stopDanceForUser(uid);
+      positions.delete(uid);
+      recentJoins.delete(uid);
+      if (uid === botUserId) return;
+      if (settings.farewellOnLeave === false) return;
+      sendGreeting('farewell', { id: uid, username: uname || data.user.username || '' }, { whisper: false });
+      log('👋 وداع اللاعب:', uname || uid, '(' + memberRole({ id: uid, username: uname }) + ')');
+    }
+
+    async function handleChat(user, message, isWhisper) {
       if (!user || !user.id) return;
       const isPanel = user.id === 'owner_panel' || user._panel === true;
       if (!isPanel && user.id === botUserId) return; // من داخل الروم لا نستجيب لكلام البوت نفسه
@@ -1379,7 +1533,7 @@
             Array.from(danceLoops.keys()).forEach(function (uid) { stopDanceForUser(uid); });
           } else {
             stopDanceForUser(user.id);
-            sendChat('⏹️ توقفت الرقصة ✅', user.id); // إشعار فوري في شات الروم
+            sendChatNow('⏹️ توقفت الرقصة ✅', user.id); // إشعار فوري بلا أي انتظار في الطابور
           }
           return;
         }
@@ -1425,11 +1579,10 @@
             z: validCoord(cmd.ref.z),
             facing: cleanFacing(cmd.ref.facing)
           };
-          stopDanceLoop(user.id); // أوقف حلقة الرقص القديمة حتى لا تعود فوقك بعد الانتقال
-          teleport(user.id, dest);
-          positions.set(user.id, dest);
+          // انتقال مباشر فوري: حزمة TeleportRequest واحدة إلى نفس الإحداثيات المحفوظة بلا أي صعود/هبوط تدريجي
+          directTeleport(user.id, dest);
           // إيموت الانتقال اختياري فقط عند تفعيله صراحة (لا نشغّل رقصة 11 ثانية تلقائياً)
-          if (moveCfg.teleportEmote === true && moveCfg.teleportEmoteId) playEmote(moveCfg.teleportEmoteId, user.id);
+          if (moveCfg.teleportEmote === true && moveCfg.teleportEmoteId) { stopDanceLoop(user.id); playEmote(moveCfg.teleportEmoteId, user.id); }
           if (cmd.ref.reply && settings.teleportReply !== false) reply(cmd.ref.reply, user, false);
           return;
         }
@@ -1449,9 +1602,9 @@
           return;
         }
 
-        if (cmd.kind === 'fetch') { executeFetch(user, cmd.arg, text, cmd); return; }
-        if (cmd.kind === 'return') { executeReturn(user, cmd.arg, text, cmd); return; }
-        if (cmd.kind === 'hit') { executeHit(user, cmd.arg, text, cmd.ref || getAction('hit'), cmd); return; }
+        if (cmd.kind === 'fetch') { await executeFetch(user, cmd.arg, text, cmd); return; }
+        if (cmd.kind === 'return') { await executeReturn(user, cmd.arg, text, cmd); return; }
+        if (cmd.kind === 'hit') { await executeHit(user, cmd.arg, text, cmd.ref || getAction('hit'), cmd); return; }
 
         if (cmd.kind === 'custom') {
           const c = cmd.ref;
@@ -1505,28 +1658,17 @@
           refreshPositions(true);
           break;
         case 'ChatEvent':
-          handleChat(data.user, data.message, !!(data.whisper || data.whisper_target_id));
+          Promise.resolve(handleChat(data.user, data.message, !!(data.whisper || data.whisper_target_id))).catch(function (e) { log('خطأ في معالجة رسالة:', e && e.message ? e.message : e); });
           break;
         case 'UserJoinedEvent':
           rememberPosition(data);
-          if (data.user && data.user.id) userNames.set(data.user.id, (data.user && data.user.username) || '');
-          if (settings.welcomeOnJoin !== false && data.user && data.user.id !== botUserId) {
-            const uname = data.user.username || 'لاعب';
-            let w = String(botCfg.welcomeMessage || ('أهلاً بك يا {name} 👋 اكتب «اوامر» لمعرفة أوامر الروم 🎉'));
-            if (w.indexOf('{name}') === -1 && w.indexOf('%name%') === -1) w = w + ' — أهلاً بك يا ' + uname + ' 👋';
-            w = w.replace(/\{name\}|%name%/g, uname);
-            splitMessage(w, 245).forEach(function (c, i) {
-              if (i === 0) sendChat(c, settings.welcomeWhisper === true ? data.user.id : null);
-              else setTimeout(function () { sendChat(c, null); }, i * 320);
-            });
-            log('👋 ترحيب باللاعب:', uname);
-          }
+          handleUserJoined(data);
           break;
         case 'UserMovedEvent':
           rememberPosition(data);
           break;
         case 'UserLeftEvent':
-          if (data.user && data.user.id) { positions.delete(data.user.id); stopDanceLoop(data.user.id); }
+          handleUserLeft(data);
           break;
         case 'Error': {
           const errText = String(data.message || data.error || '');
@@ -1543,28 +1685,40 @@
               });
             }
             if (badId) {
-              let changed = false;
-              const replaceId = FREE_API.pickFreeReplacement(badId, badId);
-              const bad = dances.find(function (d) { return d.emoteId === badId; });
-              if (bad) {
-                bad.emoteId = replaceId;
-                changed = true;
-                log('⛔ استُبدلت رقصة مدفوعة برقصة مجانية تلقائياً دون إيقاف:', bad.name || bad.words, badId, '→', replaceId);
-              }
+              // لا نغيّر الإعدادات المحفوظة: نبدّل الحركة وقت التشغيل فقط ونكمل نفس الحلقة دون توقف
+              const bad = dances.find(function (d) { return (d.emoteId === badId || d.id === badId); }) || null;
+              const origId = bad ? String(bad.emoteId || badId) : String(badId);
+              const replaceId = FREE_API.pickFreeReplacement((bad && bad.id) || origId, origId);
+              runtimeSwap.set(origId, replaceId);
+              let anyLoop = false;
               danceLoops.forEach(function (l, uid) {
-                if (l.emoteId === badId) {
+                const lOrig = l.origEmoteId || l.emoteId;
+                if (lOrig === origId || l.emoteId === origId) {
                   l.emoteId = replaceId;
-                  l.seed = (bad && bad.id) || l.seed || badId;
+                  l.origEmoteId = origId;
+                  l.seed = (bad && bad.id) || l.seed || origId;
                   l.period = emoteDurationMs(replaceId);
-                  changed = true;
+                  anyLoop = true;
+                  playEmote(replaceId, uid); // نرسل البديل فوراً بدل الانتظار لنهاية الحلقة
+                  clearTimeout(l.timer);
+                  const gen = l.gen;
+                  l.timer = setTimeout(function tickSwap() {
+                    const cur2 = danceLoops.get(uid);
+                    if (!cur2 || cur2.gen !== gen) return;
+                    if (stopped) { danceLoops.delete(uid); return; }
+                    if (!ws || ws.readyState !== 1) { cur2.timer = setTimeout(tickSwap, 2000); return; }
+                    if (!cur2.custom && cur2.danceId) {
+                      const def2 = dances.find(function (d) { return (d.id || '') === cur2.danceId; });
+                      if (def2 && def2.enabled === false) { danceLoops.delete(uid); return; }
+                    }
+                    const mapped2 = runtimeSwap.get(cur2.origEmoteId) || cur2.origEmoteId;
+                    cur2.emoteId = mapped2;
+                    playEmote(mapped2, uid);
+                    cur2.timer = setTimeout(tickSwap, cur2.period);
+                  }, l.period);
                 }
               });
-              if (changed) {
-                refreshCommands();
-                persistConfig();
-              } else {
-                log('⛔ تجاهل رقصة غير مجانية دون إيقاف أي حلقة:', badId, '→', replaceId);
-              }
+              log('⛔→✅ رقصة غير متاحة (' + badId + ') — استُبدلت وقت التشغيل بمجانية: ' + replaceId + (anyLoop ? ' واستمرت الحلقة' : ''));
             }
           }
           const isFatal = FATAL_MESSAGES.some(function (m) { return errText.indexOf(m) !== -1; });
@@ -1765,7 +1919,7 @@
       teleport: teleport,
       getRoomUsers: getRoomUsers,
       refreshPositions: refreshPositions,
-      runCommandText: function (text, username, userId) {
+      runCommandText: async function (text, username, userId) {
         const name = String(username || botCfg.ownerUsername || 'Owner');
         let id = String(userId || '');
         if (id === botUserId || id === 'owner_panel') id = '';
@@ -1775,8 +1929,15 @@
             if (uid !== botUserId && uid !== 'owner_panel' && uname && normalize(uname) === lowName) { id = uid; break; }
           }
         }
-        // تنفيذ من لوحة التحكم: يحمل _panel ليعمل دائماً بلا تلويث لخريطة الأسماء ولا تعارض مع معرّف البوت
-        handleChat({ id: id || 'owner_panel', username: name, _panel: true }, String(text || ''), false);
+        const captured = [];
+        replyCapture = captured;
+        try {
+          // تنفيذ من لوحة التحكم: يحمل _panel ليعمل دائماً بلا تلويث لخريطة الأسماء ولا تعارض مع معرّف البوت
+          await handleChat({ id: id || 'owner_panel', username: name, _panel: true }, String(text || ''), false);
+        } finally {
+          replyCapture = null;
+        }
+        return captured;
       },
       state: {
         get botUserId() { return botUserId; },

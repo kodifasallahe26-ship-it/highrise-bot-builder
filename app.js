@@ -764,20 +764,18 @@
   }
 
   function renderNamedDances() {
-    const sel = $('#namedDanceEmote');
-    if (!sel) return;
-    if (!sel.options.length) {
-      const grp = document.createElement('optgroup');
-      grp.label = 'رقصات مجانية 100% ومضمونة للجميع';
-      FREE_LIST.forEach(function (e) {
-        const opt = document.createElement('option');
-        opt.value = e.id;
-        opt.textContent = (e.ar ? e.ar + ' — ' : '') + e.name + ' (' + e.id + ')';
-        grp.appendChild(opt);
-      });
-      sel.appendChild(grp);
-    }
     const box = $('#namedDanceList');
+    const baseInput = $('#namedDanceBaseNumber');
+    if (baseInput) {
+      // أرقام الرقصات الأساسية = الأرقام الموجودة فعلاً في تبويب الرقصات
+      const nums = config.dances.map(function (d) { return Number(String(d.words || '').split(/[،,]/)[0].trim()); }).filter(function (n) { return Number.isFinite(n) && n > 0; });
+      if (nums.length) baseInput.max = String(Math.max.apply(null, nums));
+      const hint = $('#namedDanceBaseHint');
+      if (hint) {
+        const maxNum = nums.length ? Math.max.apply(null, nums) : 428;
+        hint.textContent = 'اكتب رقم الرقصة التي ستؤديها هذه الكلمة (من 1 إلى ' + maxNum + ') — نفس أرقام تبويب «الرقصات». مثال: تكتب «جوست» ورقم 12، وعندها «جوست» وحدها في الروم تؤدي الرقصة رقم 12 وتتكرر حتى «توقف».';
+      }
+    }
     if (!box) return;
     const named = config.dances.filter(function (d) { return d.namedCustom === true || d.repeat === true; });
     if (!named.length) {
@@ -786,9 +784,12 @@
     }
     box.innerHTML = '<div class="field-help" style="margin-bottom:8px"><strong>الرقصات المسماة المضافة (' + named.length + '):</strong> اكتب الاسم وحدَه في الروم لتتكرر حتى «توقف»</div>' +
       named.map(function (d) {
+        const baseDef = config.dances.find(function (x) { return x !== d && x.emoteId === d.emoteId && !(x.namedCustom === true || x.repeat === true); });
+        const baseNum = d.sourceNumber || (baseDef ? String(baseDef.words || '').split(/[،,]/)[0].trim() : '');
         return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;margin-bottom:6px;border:1px solid rgba(255,255,255,.12);border-radius:10px">' +
           '<span class="badge badge-green">' + esc(wordsArray(d.words)[0] || '?') + '</span>' +
           '<strong>' + esc(d.name || '') + '</strong>' +
+          (baseNum ? '<span class="badge">رقم الرقصة ' + esc(baseNum) + '</span>' : '') +
           '<code style="opacity:.75;font-size:12px">' + esc(d.emoteId || '') + '</code>' +
           '<span style="flex:1"></span>' +
           '<button class="btn btn-danger btn-sm" data-del-named="' + esc(d.id || '') + '">حذف</button>' +
@@ -810,20 +811,26 @@
     if (!$('#btnAddNamedDance')) return;
     $('#btnAddNamedDance').addEventListener('click', async function () {
       const word = $('#namedDanceWord').value.trim();
+      const baseNumber = (($('#namedDanceBaseNumber') || {}).value || '').trim();
       if (!word) { toast('اكتب الاسم أو الكلمة التي ستُكتب في الروم', true); return; }
+      if (/\s/.test(word)) { toast('اكتب كلمة واحدة بلا مسافات (مثال: جوست)', true); return; }
+      if (!/^\d{1,4}$/.test(baseNumber)) { toast('اكتب رقم الرقصة الأساسية (مثال: 12)', true); return; }
+      const baseDef = config.dances.find(function (d) { return String(d.words || '').split(/[،,]/)[0].trim() === String(Number(baseNumber)); });
+      if (!baseDef) { toast('لا توجد رقصة بالرقم ' + baseNumber + ' — اختر رقماً من 1 إلى ' + config.dances.length, true); return; }
       const btn = this;
       btn.disabled = true;
       try {
         const r = await api('/api/dances/named', {
           word: word,
-          emoteId: $('#namedDanceEmote').value,
-          danceNumber: $('#namedDanceNumber').value.trim(),
+          baseNumber: baseNumber,
           access: $('#namedDanceAccess').value
         });
+        if (r && r.ok === false) throw new Error(r.error || 'تعذّر إضافة الرقصة');
         if (r && r.state) applyServerStateConfig(r.state);
         $('#namedDanceWord').value = '';
-        $('#namedDanceNumber').value = '';
-        toast('💃 أُضيفت الرقصة «' + word + '» مكررة بلا توقف ✅');
+        $('#namedDanceBaseNumber').value = '';
+        const em = (r && r.dance && r.dance.emoteId) || baseDef.emoteId;
+        toast('💃 أُضيفت «' + word + '» → الرقصة رقم ' + baseNumber + ' (' + (baseDef.name || em) + ') وتتكرر حتى «توقف» ✅');
       } catch (e) { toast(e.message, true); }
       finally { btn.disabled = false; }
     });
@@ -941,10 +948,61 @@
     simChatInit();
   }
 
+  let simDanceTimer = null;
+  let simDanceEmote = '';
+  let simDancePeriod = 0;
+  const simSavedDests = {};
+
   function simChatInit() {
     const box = $('#simChat');
     box.innerHTML = '<div class="sim-msg"><span class="sys">أهلاً في المحاكي! اكتب أي أمر لترى ماذا سيفعل البوت 👇</span></div>';
     $('#simPayload').textContent = 'اكتب أمراً في المحاكي لعرض الحزم التي ستنفّذها اللعبة...';
+    simStopDance();
+  }
+
+  function simStopDance() {
+    if (simDanceTimer) { clearTimeout(simDanceTimer); simDanceTimer = null; }
+    simDanceEmote = '';
+    const av = $('#simAvatar');
+    if (av) av.classList.remove('dancing');
+  }
+  function simEmoteDurationMs(emoteId) {
+    const custom = Number((config.settings || {}).danceRepeatMs);
+    if (Number.isFinite(custom) && custom >= 1000) return Math.round(custom);
+    const sec = Number((config.emoteDurations || {})[emoteId]) || 0;
+    if (sec >= 0.8) return Math.max(1100, Math.round(sec * 1000) + 150);
+    return 3200;
+  }
+  function simStartDance(emoteId) {
+    simStopDance();
+    const av = $('#simAvatar');
+    if (av) av.classList.add('dancing');
+    simDanceEmote = emoteId;
+    simDancePeriod = simEmoteDurationMs(emoteId);
+    const tick = function () {
+      if (!simDanceTimer) return;
+      // في اللعبة الحقيقية: يرسل البوت EmoteRequest جديدة كل مدة الرقصة حتى «توقف» — بلا أي Teleport
+      simDanceTimer = setTimeout(tick, simDancePeriod);
+    };
+    simDanceTimer = setTimeout(tick, simDancePeriod);
+    return simDancePeriod;
+  }
+  function simChunks(text, limit) {
+    const lim = limit || 245;
+    const raw = String(text || '').trim();
+    if (!raw) return [];
+    if (raw.length <= lim) return [raw];
+    const out = [];
+    let rest = raw;
+    while (rest.length > lim) {
+      let cut = rest.lastIndexOf('\n', lim);
+      if (cut < Math.floor(lim * 0.4)) cut = rest.lastIndexOf(' ', lim);
+      if (cut <= 0) cut = lim;
+      out.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) out.push(rest);
+    return out;
   }
 
   function appendSimMsg(who, text, isBot) {
@@ -965,6 +1023,7 @@
     config.dances.slice(0, 4).forEach(function (d) { chips.push(wordsArray(d.words)[0]); });
     config.destinations.slice(0, 3).forEach(function (d) { chips.push(wordsArray(d.words)[0]); });
     chips.push(wordsArray(config.settings.helpWords)[0] || 'مساعدة');
+    chips.push('توقف');
     $('#simChips').innerHTML = chips.filter(Boolean).map(function (c) {
       return '<button class="chip" data-cmd="' + esc(c) + '">' + esc(c) + '</button>';
     }).join('');
@@ -978,14 +1037,14 @@
     try { s = s.normalize('NFKC'); } catch (e) {}
     return s
       .replace(/[\u064B-\u065F\u0670\u0640\u200B-\u200F\u202A-\u202E]/g, '')
-      .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+      .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
       .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
       .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
   }
   function simVariants(text) {
     const b = String(text || '').trim();
     const revC = function (x) { return Array.from(x).reverse().join(''); };
-    const list = [b, revC(b), b.split(/\s+/).reverse().join(' ')].map(simNorm);
+    const list = [b, revC(b), b.split(/\s+/).reverse().join(' '), revC(b.split(/\s+/).reverse().join(' '))].map(simNorm);
     return list.filter(function (x, i) { return x && list.indexOf(x) === i; });
   }
   function simCanon(n) {
@@ -1000,7 +1059,7 @@
     const vars = simVariants(text);
     for (const v of vars) {
       for (const w of ws) {
-        if (v === w || simCanon(v) === simCanon(w)) return true;
+        if (v === w || (simCanon(v) && simCanon(v) === simCanon(w))) return true;
       }
     }
     return false;
@@ -1014,16 +1073,18 @@
       body = simNorm(body).slice(simNorm(prefix).length).trim();
     }
     const st = config.settings || {};
-    const sw = simWords(st.stopWords || 'توقف, stop, 0').concat(['توقف', 'stop', '0', 'فقوت']);
-    const hw = simWords(st.helpWords || 'اوامر, help').concat(['اوامر', 'help', 'مساعدة', 'رماوا']);
+    const sw = simWords(st.stopWords || '').concat(['توقف', 'فقوت', 'stop', '0', 'وقف', 'اوقف', 'ايقاف', 'كفو', 'خلاص', 'halt', 'cancel']);
+    const hw = simWords(st.helpWords || '').concat(['اوامر', 'رماوا', 'مساعدة', 'help', 'commands', 'قائمة الاوامر', 'menu']);
+    const dlw = simWords(st.danceListWords || '').concat(['قائمة الرقصات', 'قائمة رقصات', 'قائمه الرقصات', 'رقصات', 'dance list', 'dances list', 'dances']);
     if (sw.some(function (w) { return simMatchWord(body, w); })) return { kind: 'stop', sensitive: false };
     if (hw.some(function (w) { return simMatchWord(body, w); })) return { kind: 'help', sensitive: false };
+    if (dlw.some(function (w) { return simMatchWord(body, w); })) return { kind: 'danceList', sensitive: false };
 
     const ac = st.actionCommands || {};
     const acts = [
-      { key: 'fetch', def: 'جلب, اجلب, جيب' },
-      { key: 'return', def: 'ارجاع, ارجع, رجع' },
-      { key: 'hit', def: 'ضرب, اضرب, صفعة' }
+      { key: 'fetch', def: 'جلب, اجلب, جيب, اجلب, جلب لاعب, هات, هاته, fetch, bring' },
+      { key: 'return', def: 'ارجاع, ارجع, رجع, رجعه, رجوع, return, back' },
+      { key: 'hit', def: 'ضرب, اضرب, صفعة, صفعه, اصفعه, اضربه, slap, hit, punch' }
     ];
     for (const a of acts) {
       const cfgA = ac[a.key] || {};
@@ -1043,8 +1104,8 @@
 
     if (config.movement && config.movement.enabled !== false) {
       const m = config.movement;
-      const upW = simWords(m.upWords || 'فوق, up').concat(['فوق', 'قوف', 'up']);
-      const downW = simWords(m.downWords || 'تحت, down').concat(['تحت', 'down']);
+      const upW = simWords(m.upWords || 'فوق, up').concat(['فوق', 'قوف', 'اطلع', 'ارفعني', 'up', 'rise', 'subir', 'monte']);
+      const downW = simWords(m.downWords || 'تحت, down').concat(['تحت', 'ثت', 'انزلني', 'down', 'lower', 'bajar']);
       if (upW.some(function (w) { return simMatchWord(body, w); })) return { kind: 'up', words: upW, ref: m, sensitive: !!m.sensitive, access: m.access || 'public' };
       if (downW.some(function (w) { return simMatchWord(body, w); })) return { kind: 'down', words: downW, ref: m, sensitive: !!m.sensitive, access: m.access || 'public' };
     }
@@ -1061,12 +1122,13 @@
         const n = Number(v);
         const byAlias = config.dances.find(function (d) { return d.enabled !== false && simWords(d.words).some(function (w) { return /^\d+$/.test(w) && Number(w) === n; }); });
         const d = byAlias || config.dances.filter(function (x) { return x.enabled !== false; })[n - 1];
-        if (d) return { kind: 'dance', ref: d, sensitive: !!d.sensitive };
+        if (d) return { kind: 'dance', ref: d, sensitive: !!d.sensitive, access: d.access || 'public' };
       }
     }
 
-    const danceAl = simWords(config.settings.danceAliases || 'رقصة, dance').concat(['رقصة']);
-    const tpAl = simWords(config.settings.teleportAliases || 'روح, انتقل, tp').concat(['روح', 'انتقل']);
+    const danceAl = simWords(config.settings.danceAliases || 'رقصة, رقص, dance').concat(['رقصة', 'رقص', 'dance']);
+    const tpAl = simWords(config.settings.teleportAliases || 'انتقال, انتقل, اذهب, tp, go, روح').concat(['روح', 'انتقل', 'اذهب', 'tp', 'go', 'انتقال']);
+    const simDests = function () { return config.destinations.concat(Object.keys(simSavedDests).map(function (k) { return simSavedDests[k]; })); };
     for (const v of vars) {
       const sp = v.split(' ');
       if (sp.length >= 2) {
@@ -1075,11 +1137,11 @@
           for (const d of config.dances) {
             if (d.enabled === false) continue;
             const names = simWords(d.words).concat([simNorm(d.name)]);
-            if (names.some(function (w) { return w && (w === rest || simCanon(w) === simCanon(rest)); })) return { kind: 'dance', ref: d, sensitive: !!d.sensitive };
+            if (names.some(function (w) { return w && (w === rest || simCanon(w) === simCanon(rest)); })) return { kind: 'dance', ref: d, sensitive: !!d.sensitive, access: d.access || 'public' };
           }
         }
         if (tpAl.indexOf(first) !== -1 || tpAl.indexOf(simCanon(first)) !== -1) {
-          for (const dest of config.destinations) {
+          for (const dest of simDests()) {
             if (dest.enabled === false) continue;
             const ws = simWords(dest.words).concat([simNorm(dest.name)]);
             if (ws.some(function (w) { return w && (w === rest || simCanon(w) === simCanon(rest)); })) return { kind: 'teleport', ref: dest, sensitive: false, access: dest.access || 'public' };
@@ -1089,12 +1151,14 @@
       for (const d of config.dances) {
         if (d.enabled === false) continue;
         const ws = simWords(d.words);
-        if (ws.some(function (w) { return w === v || simCanon(w) === simCanon(v); })) return { kind: 'dance', ref: d, sensitive: !!d.sensitive };
+        if (ws.some(function (w) { return w === v || simCanon(w) === simCanon(v); })) return { kind: 'dance', ref: d, sensitive: !!d.sensitive, access: d.access || 'public' };
+        const nm = simNorm(d.name);
+        if (nm && (nm === v || simCanon(nm) === simCanon(v))) return { kind: 'dance', ref: d, sensitive: !!d.sensitive, access: d.access || 'public' };
       }
-      for (const dest of config.destinations) {
+      for (const dest of simDests()) {
         if (dest.enabled === false) continue;
-        const ws = simWords(dest.words);
-        if (ws.some(function (w) { return w === v || simCanon(w) === simCanon(v); })) return { kind: 'teleport', ref: dest, sensitive: false, access: dest.access || 'public' };
+        const ws = simWords(dest.words).concat([simNorm(dest.name)]);
+        if (ws.some(function (w) { return w && (w === v || simCanon(w) === simCanon(v)); })) return { kind: 'teleport', ref: dest, sensitive: false, access: dest.access || 'public' };
       }
     }
     return null;
@@ -1112,7 +1176,7 @@
       void av.offsetWidth;
       av.classList.add('dancing');
       clearTimeout(moveAvatar._t);
-      moveAvatar._t = setTimeout(function () { av.classList.remove('dancing'); }, 1800);
+      moveAvatar._t = setTimeout(function () { if (!simDanceTimer) av.classList.remove('dancing'); }, 1800);
     }
   }
 
@@ -1125,58 +1189,99 @@
     function addReply(msg, sensitive) {
       if (!msg || replyMode === 'off') return;
       const asWhisper = replyMode === 'smart' ? !!sensitive : replyMode === 'whisper';
-      const p = { _type: 'ChatRequest', message: msg };
+      const p = { _type: 'ChatRequest', message: String(msg) };
       if (asWhisper) p.whisper_target_id = '<user_id>';
       payloads.push(p);
       appendSimMsg(config.bot.name || 'البوت', (asWhisper ? '[همس] ' : '[شات الروم] ') + msg, true);
+    }
+    function sayRoom(msg) { if (msg) payloads.push({ _type: 'ChatRequest', message: String(msg) }); }
+    function sayWhisper(msg) { if (msg) { payloads.push({ _type: 'ChatRequest', message: String(msg), whisper_target_id: '<user_id>' }); appendSimMsg(config.bot.name || 'البوت', '[همس] ' + msg, true); } }
+
+    // ===== محاكاة أوامر الإدارة: حفظ موقع الانتقال / حفظ <اسم> =====
+    const vars = simVariants(text);
+    const saveNow = function (nm, acc) {
+      const name = String(nm || '').trim();
+      if (!name) return false;
+      const access = /^(?:vip|خاص|مميز)$/i.test(String(acc || '')) ? 'vip' : 'public';
+      simSavedDests[name] = { name: name, words: name, x: simX, y: simY, z: simZ, facing: 'FrontRight', access: access, enabled: true, reply: 'تم نقلك إلى ' + name + ' ✅' };
+      const msg = '✅ تم حفظ الانتقال "' + name + '" عند (' + simX + ',' + simY + ',' + simZ + ')' + (access === 'vip' ? ' (VIP فقط ⭐)' : '') + ' — اكتب «' + name + '»' + (name !== 'الانتقال' ? ' أو «اذهب ' + name + '»' : '') + ' للانتقال المباشر الفوري';
+      payloads.push({ _type: 'ChatRequest', message: msg, whisper_target_id: '<owner_id>' });
+      appendSimMsg(config.bot.name || 'البوت', '[همس] ' + msg, true);
+      appendSimMsg('النظام', '💾 حفظ انتقال إداري (محاكاة): «' + name + '» عند (' + simX + ',' + simY + ',' + simZ + '). جرّب الآن «' + name + '» أو «اذهب ' + name + '» — سترى TeleportRequest واحدة فقط إلى نفس الإحداثيات بلا صعود/هبوط تدريجي.', true);
+      return true;
+    };
+    const ACC = '(?:\\s+(vip|خاص|مميز|عام|public|عادي))?';
+    let adminHandled = false;
+    for (const v of vars) {
+      if (/^(?:حفظ|احفظ|سجل|سجل|save)\s+(?:موقع\s+|مكان\s+|نقطه\s+|نقط\s+)?الانتقال(?:\s+هنا)?$/.test(v)) { adminHandled = saveNow('الانتقال', 'public'); break; }
+      let m = v.match(new RegExp('^(?:ضع|سجل|حفظ|احفظ|اضف|ضيف|اضافه|add|save|set)\\s+(?:انتقال|نقطه|نقط|مكان|موقع|tp|teleport|spot|point)\\s+(\\S+)(?:\\s+هنا)?' + ACC + '$', 'i'));
+      if (m && m[1] && m[1] !== 'هنا') { adminHandled = saveNow(m[1], m[2] || ''); break; }
+      m = v.match(new RegExp('^(?:حفظ|احفظ|سجل|سجل|save)\\s+(\\S+)' + ACC + '$', 'i'));
+      if (m && !/^(?:مميز|مميزين|vip|مشرف|مشرفين|ادمن|ادمنيه|اداريين|admin|admins)$/i.test(m[1])) { adminHandled = saveNow(m[1], m[2] || ''); break; }
+    }
+    if (adminHandled) {
+      $('#simPayload').textContent = JSON.stringify(payloads, null, 2);
+      return;
     }
 
     const cmd = matchSim(text);
     if (!cmd) {
       appendSimMsg('النظام', 'لم يتطابق — الأمر لا يعمل إلا عند كتابته وحدها أو مع اسم اللاعب فقط ⚠️', true);
     } else if (cmd.kind === 'stop') {
-      payloads.push({ _type: 'ChatRequest', message: '⏹️ توقفت الرقصة ✅' });
-      moveAvatar(simX, simY, simZ, false);
-      appendSimMsg('النظام', '⏹ توقفت الرقصة فوراً بدون أي نقل للاعب ✅', true);
-      appendSimMsg(config.bot.name || 'البوت', '[شات الروم] ⏹️ توقفت الرقصة ✅', true);
+      simStopDance();
+      payloads.push({ _type: 'ChatRequest', message: '⏹️ توقفت الرقصة ✅', whisper_target_id: '<user_id>' });
+      appendSimMsg('النظام', '⏹ توقفت الرقصة فوراً وأُلغي مؤقت التكرار بلا تأخير — لا Teleport ولا Emote.', true);
+      appendSimMsg(config.bot.name || 'البوت', '[همس] ⏹️ توقفت الرقصة ✅', true);
     } else if (cmd.kind === 'help') {
       const lines = ['📋 أوامر البوت — عرض للرتبة: ' + user];
       lines.push('⏹ توقف (أو 0) · ↕ فوق · تحت');
-      lines.push('💃 الرقص: رقم (1-' + config.dances.filter(function(d){return d.enabled!==false;}).length + ') أو رقصة <الاسم>');
-      lines.push('📍 الأماكن: ' + config.destinations.filter(function(d){return d.enabled!==false;}).map(function(d){return simWords(d.words)[0] || d.name;}).join(' · '));
+      lines.push('💃 الرقص: رقم (1-' + config.dances.filter(function (d) { return d.enabled !== false; }).length + ') أو رقصة <الاسم>');
+      lines.push('📍 الأماكن: ' + config.destinations.filter(function (d) { return d.enabled !== false; }).map(function (d) { return simWords(d.words)[0] || d.name; }).join(' · '));
       lines.push('🎯 أوامر اللاعبين: جلب <الاسم> · ارجاع · ضرب <الاسم>');
       addReply(lines.join('\n'), false);
+    } else if (cmd.kind === 'danceList') {
+      const active = config.dances.filter(function (d) { return d.enabled !== false && (d.access || 'public') !== 'vip' && (d.access || 'public') !== 'owner'; });
+      const lines = ['💃 قائمة الرقصات المتاحة (' + active.length + ') — اكتب الرقم أو الاسم وحدَه للتكرار، واكتب «توقف» للإيقاف:'];
+      active.forEach(function (d) {
+        const n = String(d.words || '').split(/[،,]/)[0].trim();
+        lines.push('#' + (n || simWords(d.words)[0] || d.name || '') + ' ' + (d.name || d.emoteId || ''));
+      });
+      const chunks = simChunks(lines.join('\n'), 245);
+      chunks.forEach(function (ch) { payloads.push({ _type: 'ChatRequest', message: ch, whisper_target_id: '<user_id>' }); });
+      appendSimMsg('النظام', '📋 قائمة الرقصات (' + active.length + ' رقصة) أُرسلت همساً للاعب في ' + chunks.length + ' رسالة ✅', true);
     } else if (cmd.kind === 'fetch') {
-      appendSimMsg('النظام', cmd.arg ? ('📥 نقل اللاعب «' + cmd.arg + '» ليقف بجانبك، وحفظ مكانه القديم للإرجاع') : 'اكتب اسم اللاعب: جلب <الاسم>', true);
+      appendSimMsg('النظام', cmd.arg ? ('📥 نقل اللاعب «' + cmd.arg + '» ليقف بجانبك (TeleportRequest للاعب الهدف فقط — أنت لا تنتقل)، وحفظ مكانه القديم للإرجاع.') : 'اكتب اسم اللاعب: جلب <الاسم>', true);
       addReply(cmd.arg ? ('📥 جلبت ' + cmd.arg + ' عندك ✅') : 'اكتب اسم الشخص الذي تريد جلبه مثل: جلب AmjedKd', false);
     } else if (cmd.kind === 'return') {
       appendSimMsg('النظام', cmd.arg ? ('↩️ إرجاع «' + cmd.arg + '» إلى موقعه المحفوظ قبل الجلب') : '↩️ إرجاع آخر شخص تم جلبه إلى موقعه القديم', true);
-      addReply('↩️ تم الإرجاع إلى المكان السابق ✅', false);
+      addReply('↩️ رجّعت اللاعب إلى مكانه السابق ✅', false);
     } else if (cmd.kind === 'hit') {
       const ac = cmd.ref || {};
       const aEm = ac.actorEmoteId || 'emote-slap', vEm = ac.victimEmoteId || 'emote-deathdrop';
-      payloads.push({ _type: 'TeleportRequest', user_id: '<caller_id>', destination: { x: simX + 1, y: simY, z: simZ, facing: 'FrontRight' } });
-      payloads.push({ _type: 'EmoteRequest', emote_id: aEm, target_user_id: '<caller_id>' });
-      payloads.push({ _type: 'EmoteRequest', emote_id: vEm, target_user_id: '<target_id>' });
       if (cmd.arg) {
-        appendSimMsg('النظام', '💥 أنت (' + user + ') تؤدي ' + aEm + '، واللاعب «' + cmd.arg + '» يؤدي رقصة السقوط ' + vEm + ' 👊', true);
-        addReply('💥 ' + user + ' ضرب ' + cmd.arg + ' 👊', false);
-        moveAvatar(simX + 1, simY, simZ, true);
+        simStopDance();
+        payloads.push({ _type: 'EmoteRequest', emote_id: aEm, target_user_id: '<caller_id>' });
+        payloads.push({ _type: 'EmoteRequest', emote_id: vEm, target_user_id: '<target_id>' });
+        appendSimMsg('النظام', '💥 «' + user + '» يؤدي ' + aEm + ' في مكانه تماماً بلا أي انتقال (لا TeleportRequest)، واللاعب «' + cmd.arg + '» يؤدي رقصة السقوط ' + vEm + ' 👊', true);
+        payloads.push({ _type: 'ChatRequest', message: '💥 ' + user + ' ضرب ' + cmd.arg + ' 👊', whisper_target_id: '<caller_id>' });
+        appendSimMsg(config.bot.name || 'البوت', '[همس] 💥 ' + user + ' ضرب ' + cmd.arg + ' 👊', true);
+        moveAvatar(simX, simY, simZ, true);
       } else {
         appendSimMsg('النظام', 'اكتب اسم الشخص: ضرب <الاسم>', true);
         addReply('اكتب اسم الشخص الذي تريد ضربه مثل: ضرب AmjedKd 👊', false);
       }
     } else if (cmd.kind === 'dance') {
       payloads.push({ _type: 'EmoteRequest', emote_id: cmd.ref.emoteId, target_user_id: '<user_id>' });
-      appendSimMsg('النظام', '💃 اللاعب يؤدي رقصة ' + (cmd.ref.name || cmd.ref.emoteId) + ' وتتكرر حسب مدتها', true);
-      moveAvatar(simX, simY, simZ, true);
+      const period = simStartDance(cmd.ref.emoteId);
+      appendSimMsg('النظام', '💃 اللاعب يؤدي «' + (cmd.ref.name || cmd.ref.emoteId) + '» (' + cmd.ref.emoteId + ') ثم تتكرر تلقائياً كل ' + (period / 1000).toFixed(1) + ' ثانية حتى «توقف» — بلا أي Teleport.', true);
       addReply(cmd.ref.reply, !!cmd.ref.sensitive);
     } else if (cmd.kind === 'teleport') {
       const dest = { x: Number(cmd.ref.x) || 0, y: Number(cmd.ref.y) || 0, z: Number(cmd.ref.z) || 0, facing: cmd.ref.facing || 'FrontRight' };
+      simStopDance();
       payloads.push({ _type: 'TeleportRequest', user_id: '<user_id>', destination: dest });
-      appendSimMsg('النظام', '📍 انتقال إلى (' + dest.x + ', ' + dest.y + ', ' + dest.z + ') بدون رقصة إضافية', true);
+      appendSimMsg('النظام', '📍 انتقال مباشر فوري إلى «' + (cmd.ref.name || cmd.ref.words || '') + '» (' + dest.x + ', ' + dest.y + ', ' + dest.z + ') بحزمة TeleportRequest واحدة فقط — بلا صعود/هبوط تدريجي وبلا رقصة إضافية.', true);
       moveAvatar(dest.x, dest.y, dest.z, false);
-      addReply(cmd.ref.reply || ('✅ تم نقلك إلى ' + cmd.ref.name), false);
+      if (cmd.ref.reply && config.settings.teleportReply !== false) addReply(cmd.ref.reply, false);
     } else if (cmd.kind === 'up' || cmd.kind === 'down') {
       const m = config.movement;
       const step = Number(m.stepY != null ? m.stepY : 2);
@@ -1189,16 +1294,18 @@
       } else {
         dest = { x: simX, y: Math.max(minY, Math.min(maxY, simY + (cmd.kind === 'up' ? step : -step))), z: simZ, facing: 'FrontRight' };
       }
+      simStopDance();
       payloads.push({ _type: 'TeleportRequest', user_id: '<user_id>', destination: dest });
       appendSimMsg('النظام', (cmd.kind === 'up' ? '⬆️ رفع اللاعب' : '⬇️ إنزال اللاعب') + ' إلى Y = ' + dest.y, true);
       moveAvatar(dest.x, dest.y, dest.z, false);
     } else if (cmd.kind === 'custom') {
       const c = cmd.ref;
-      if (c.emoteId) { payloads.push({ _type: 'EmoteRequest', emote_id: c.emoteId, target_user_id: '<user_id>' }); moveAvatar(simX, simY, simZ, true); }
+      if (c.emoteId) { payloads.push({ _type: 'EmoteRequest', emote_id: c.emoteId, target_user_id: '<user_id>' }); simStartDance(c.emoteId); appendSimMsg('النظام', '💃 رقصة مخصصة ' + c.emoteId + ' تتكرر حتى «توقف».', true); }
       if (c.reaction) payloads.push({ _type: 'ReactionRequest', target_user_id: '<user_id>', reaction: c.reaction });
       if (c.roomId) payloads.push({ _type: 'MoveUserToRoomRequest', user_id: '<user_id>', room_id: c.roomId });
       if (c.x !== '' && c.x != null) {
         const dest = { x: Number(c.x) || 0, y: Number(c.y) || 0, z: Number(c.z) || 0, facing: 'FrontRight' };
+        simStopDance();
         payloads.push({ _type: 'TeleportRequest', user_id: '<user_id>', destination: dest });
         moveAvatar(dest.x, dest.y, dest.z, false);
       }
@@ -1690,12 +1797,21 @@ $('#btnPermEveryone').addEventListener('click', function () {
       const text = ($('#realCmdText').value || '').trim();
       const username = ($('#realCmdUser').value || '').trim() || 'AmjedKd';
       if (!text) { toast('اكتب أمرًا أولاً', true); return; }
+      const out = $('#realCmdResult');
       try {
-        await api('/api/exec', { action: 'run', text, username });
+        const res = await api('/api/exec', { action: 'run', text, username });
+        if (res && res.ok === false) throw new Error(res.error || 'تعذّر تنفيذ الأمر على البوت الحقيقي');
+        const replies = (res && Array.isArray(res.replies)) ? res.replies.filter(Boolean) : [];
+        if (out) {
+          out.style.display = 'block';
+          out.textContent = replies.length
+            ? ('📨 نتيجة تنفيذ «' + text + '»:\n' + replies.join('\n'))
+            : ('✅ نُفّذ الأمر «' + text + '» على البوت الحقيقي — راجع سجل الأوامر أدناه (وبعض الأوامر مثل جلب/ارجاع/ضرب لا تُرجع نصاً فورياً).');
+        }
         $('#realCmdText').value = '';
-        toast('تم إرسال الأمر للبوت الحقيقي ✅');
+        toast(replies.length ? ('رد البوت: ' + replies[0].slice(0, 80)) : 'تم إرسال الأمر للبوت الحقيقي ✅');
         refreshCommandLog();
-      } catch (e) { toast(e.message, true); }
+      } catch (e) { if (out) { out.style.display = 'block'; out.textContent = '❌ ' + e.message; } toast(e.message, true); }
     });
     const btnRealRefresh = $('#btnRealRefresh');
     if (btnRealRefresh) btnRealRefresh.addEventListener('click', refreshCommandLog);

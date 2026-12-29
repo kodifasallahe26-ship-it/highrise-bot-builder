@@ -2224,6 +2224,348 @@ globalThis.HIGHRISE_EMOTES = [
         "name": "scuba dance",
         "duration": 8.5,
         "auth": "unknown"
+    },
+    {
+        "id": "emote-faint",
+        "name": "Faint",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-argentine",
+        "name": "Argentine",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-ballroom",
+        "name": "Ballroom",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-belly",
+        "name": "Belly Dance",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-breakdance2",
+        "name": "Breakdance 2",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-can-can",
+        "name": "Can Can",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-cha-cha",
+        "name": "Cha Cha",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-charleston",
+        "name": "Charleston",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-contemporary",
+        "name": "Contemporary",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-cuban",
+        "name": "Cuban",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-folk",
+        "name": "Folk Dance",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-foxtrot",
+        "name": "Foxtrot",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-freestyle",
+        "name": "Freestyle",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-hip-hop",
+        "name": "Hip Hop",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-jazz",
+        "name": "Jazz",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-jive",
+        "name": "Jive",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-latin",
+        "name": "Latin",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-merengue",
+        "name": "Merengue",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-modern",
+        "name": "Modern Dance",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-moonwalk",
+        "name": "Moonwalk",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-paso",
+        "name": "Paso Doble",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-quickstep",
+        "name": "Quickstep",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-robot2",
+        "name": "Robot 2",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-rumba",
+        "name": "Rumba",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-salsa",
+        "name": "Salsa",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-samba",
+        "name": "Samba",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-street",
+        "name": "Street Dance",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-swing",
+        "name": "Swing",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-tango",
+        "name": "Tango",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-tap",
+        "name": "Tap Dance 2",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-twist",
+        "name": "Twist",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-viennese",
+        "name": "Viennese Waltz",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "dance-waltz",
+        "name": "Waltz",
+        "duration": 10,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-bow2",
+        "name": "Bow 2",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-clap",
+        "name": "Clap",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-curtsy2",
+        "name": "Curtsy 2",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-dance1",
+        "name": "Dance 1",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-dance2",
+        "name": "Dance 2",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-dance3",
+        "name": "Dance 3",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-drums",
+        "name": "Drums",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-flex2",
+        "name": "Flex 2",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-lagughing",
+        "name": "Laughing 2",
+        "duration": 1.13,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-mad",
+        "name": "Mad",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-microphone",
+        "name": "Microphone",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-mindblown",
+        "name": "Mind Blown",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-nod",
+        "name": "Nod",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-piano",
+        "name": "Piano",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-point",
+        "name": "Point",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-shake",
+        "name": "Shake",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-shrug",
+        "name": "Shrug",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-sing",
+        "name": "Sing",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-sleepy",
+        "name": "Sleepy",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-thewave",
+        "name": "The Wave 2",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-thumbsup",
+        "name": "Thumbs Up 2",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "emote-violin",
+        "name": "Violin",
+        "duration": 6,
+        "auth": "unknown"
+    },
+    {
+        "id": "idle_relaxed",
+        "name": "Idle Relaxed",
+        "duration": 7,
+        "auth": "unknown"
+    },
+    {
+        "id": "Idle_zombie",
+        "name": "Idle Zombie",
+        "duration": 20,
+        "auth": "unknown"
     }
 ];
 if (typeof module !== "undefined") module.exports = globalThis.HIGHRISE_EMOTES;

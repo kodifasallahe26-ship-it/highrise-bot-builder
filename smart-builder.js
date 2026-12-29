@@ -71,12 +71,13 @@ function wordCollides(cfg, w) {
   });
 }
 
+// إبقاء الإيموت الحقيقي كما هو: لا استبدال مسبق بالمجاني — إن رفض السيرفر إيموتاً
+// (not free / owned by target) يستبدله المحرك وقت التشغيل تلقائياً دون تغيير الإعدادات ودون إيقاف الحلقة
+function keepEmote(id) { return String(id == null ? '' : id).trim(); }
+
 function commit(user, idea, cfg, env, report, fixes) {
   cfg.settings = cfg.settings || {};
-  cfg.settings._danceLayoutV2 = true;
-  // حماية دائمة: لا يُحفظ أي إيموت مدفوع
-  (cfg.dances || []).forEach(function (d, i) { if (d && d.emoteId) d.emoteId = FREE.guardFreeEmote(d.emoteId, d.id || i + 1); });
-  (cfg.customCommands || []).forEach(function (c, i) { if (c && c.emoteId) c.emoteId = FREE.guardFreeEmote(c.emoteId, c.id || i + 1); });
+  cfg.settings._danceLayoutV3 = true;
   env.saveConfig(user, cfg);
   env.setConfig(cfg);
   env.applyLive(user);
@@ -204,7 +205,7 @@ function applyModification(user, idea, cfg, env) {
       if (wordsM) extraWords = wordsM[1];
       else if (ref && !/^(dance|emote|idle|sit)-/i.test(ref)) extraWords = ref;
       const before = d.emoteId;
-      if (eId) d.emoteId = FREE.guardFreeEmote(eId, d.id || numM[1]);
+      if (eId) d.emoteId = keepEmote(eId);
       if (extraWords && !wordCollidesExcept(cfg, extraWords, d)) d.words = mergeWords(d.words, extraWords);
       d.enabled = true;
       return commit(user, idea, cfg, env,
@@ -233,12 +234,20 @@ function addDanceFromDraft(user, idea, draft, cfg, env) {
   if (wordCollides(cfg, word)) {
     return { ok: false, smart: true, applied: false, error: 'الكلمة «' + word + '» مستخدمة بالفعل في أمر أو رقصة أخرى. اختر اسماً مختلفاً.' };
   }
-  const emoteId = FREE.guardFreeEmote(draft.emoteId, word);
+  let emoteId = keepEmote(draft.emoteId);
+  let baseNum = String(draft.baseNumber || '').trim();
+  if (baseNum && /^\d{1,4}$/.test(baseNum)) {
+    const refBase = findDanceByNumber(cfg, baseNum);
+    if (!refBase) return { ok: false, smart: true, applied: false, error: 'لا توجد رقصة بالرقم ' + baseNum + ' — اختر رقماً من 1 إلى ' + (cfg.dances || []).length + '.' };
+    emoteId = keepEmote(refBase.emoteId);
+  } else { baseNum = ''; }
+  if (!emoteId) return { ok: false, smart: true, applied: false, error: 'حدّد رقم الرقصة الأساسية التي ستؤديها الكلمة «' + word + '» (مثال: ضيف رقصة اسمها ' + word + ' رقم 12).' };
   const num = nextNumber(cfg);
   const item = {
     id: 'dn_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
     name: draft.name || word,
     emoteId: emoteId,
+    sourceNumber: baseNum,
     words: word + '، ' + num,
     reply: '',
     sensitive: false,
@@ -249,7 +258,7 @@ function addDanceFromDraft(user, idea, draft, cfg, env) {
   };
   cfg.dances.push(item);
   return commit(user, idea, cfg, env,
-    ['💃 أضفت الرقصة المسماة «' + word + '» (رقم ' + num + ') بالحركة المجانية `' + emoteId + '` — ستتكرر باستمرار عند كتابة «' + word + '» وحدَه حتى تكتب «توقف».'],
+    ['💃 أضفت الرقصة المسماة «' + word + '» (رقم ' + num + ')' + (baseNum ? (' ← الرقصة الأساسية رقم ' + baseNum + ' ') : ' ') + 'بالحركة `' + emoteId + '` — ستتكرر باستمرار عند كتابة «' + word + '» وحدَه حتى تكتب «توقف».'],
     ['إضافة رقصة مخصصة ' + word]);
 }
 
@@ -263,7 +272,7 @@ function addCustomFromDraft(user, idea, draft, cfg, env) {
     id: 'cn_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
     name: draft.name || word,
     words: draft.words,
-    emoteId: draft.emoteId ? FREE.guardFreeEmote(draft.emoteId, word) : '',
+    emoteId: draft.emoteId ? keepEmote(draft.emoteId) : '',
     reaction: draft.reaction || '',
     reply: draft.reply || '',
     access: draft.access || 'public',
@@ -313,24 +322,25 @@ function addNamedDance(user, body, env) {
   if (wordCollides(cfg, word)) return { ok: false, error: 'الكلمة «' + word + '» مستخدمة بالفعل في رقصة أو أمر آخر. اختر اسماً مختلفاً.' };
   if (word.length > 40) return { ok: false, error: 'الاسم طويل جداً (الحد 40 حرفاً).' };
 
+  // الرقم المُدخل = رقم الرقصة الأساسية التي ستؤديها الكلمة (مثل: جوست → الرقصة رقم 12)
+  const baseRaw = String(body.baseNumber != null ? body.baseNumber : (body.danceNumber != null ? body.danceNumber : '')).trim();
   let emoteId = body.emoteId ? String(body.emoteId).trim() : '';
-  const requestedNum = String(body.danceNumber || '').trim();
-  if (requestedNum && (/^\d{1,3}$/.test(requestedNum) || findDanceByNumber(cfg, requestedNum))) {
-    const ref = findDanceByNumber(cfg, requestedNum);
-    if (ref) {
-      if (!emoteId) emoteId = ref.emoteId;
-      if (!body.danceNumber) body.danceNumber = '';
-    }
+  let baseDef = null;
+  if (baseRaw) {
+    if (!/^\d{1,4}$/.test(baseRaw)) return { ok: false, error: 'رقم الرقصة لازم يكون رقماً (مثال: 12).' };
+    baseDef = findDanceByNumber(cfg, String(Number(baseRaw)));
+    if (!baseDef) return { ok: false, error: 'لا توجد رقصة بالرقم ' + baseRaw + ' — اختر رقماً من 1 إلى ' + (cfg.dances || []).length + '.' };
+    emoteId = String(baseDef.emoteId || '').trim();
   }
-  if (!emoteId) emoteId = findEmoteByName(word, env.emotes || []);
-  if (!emoteId) emoteId = FREE.FREE_EMOTES[(cfg.dances || []).length % FREE.FREE_EMOTES.length].id;
-  emoteId = FREE.guardFreeEmote(emoteId, word);
+  if (!emoteId) return { ok: false, error: 'اكتب رقم الرقصة الأساسية التي ستؤديها الكلمة «' + word + '» (من 1 إلى ' + (cfg.dances || []).length + ').' };
+  emoteId = keepEmote(emoteId);
 
-  const num = (requestedNum && /^\d{1,3}$/.test(requestedNum) && !findDanceByNumber(cfg, requestedNum)) ? requestedNum : nextNumber(cfg);
+  const num = nextNumber(cfg);
   const item = {
     id: 'dn_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
     name: body.name && body.name.trim() ? body.name.trim() : word,
     emoteId: emoteId,
+    sourceNumber: baseDef ? String(baseRaw) : '',
     words: word + '، ' + num,
     reply: '',
     sensitive: false,
@@ -341,7 +351,7 @@ function addNamedDance(user, body, env) {
   };
   cfg.dances.push(item);
   const out = commit(user, 'إضافة رقصة مسماة ' + word, cfg, env,
-    ['💃 أضفت الرقصة «' + word + '» (رقم ' + num + ') بالحركة المجانية `' + emoteId + '` — تتكرر تلقائياً بلا توقف حتى تكتب «توقف».'],
+    ['💃 أضفت الرقصة «' + word + '» (رقم ' + num + ')' + (baseDef ? (' ← الرقصة الأساسية رقم ' + baseRaw + ' (' + (baseDef.name || emoteId) + ')') : '') + ' — بمجرد كتابة «' + word + '» وحدَها في الروم تؤدي الرقصة وتتكرر تلقائياً بلا توقف حتى تكتب «توقف».'],
     ['إضافة رقصة مسماة ' + word]);
   out.dance = item;
   return out;
@@ -349,20 +359,13 @@ function addNamedDance(user, body, env) {
 
 function fixPaidDances(user, env) {
   const cfg = clone(env.getConfig());
-  let fixed = 0;
-  (cfg.dances || []).forEach(function (d, i) {
-    if (!d || !d.emoteId) return;
-    const safe = FREE.guardFreeEmote(d.emoteId, d.id || i + 1);
-    if (safe !== d.emoteId) { d.emoteId = safe; d.enabled = true; fixed++; }
-  });
-  (cfg.customCommands || []).forEach(function (c, i) {
-    if (!c || !c.emoteId) return;
-    const safe = FREE.guardFreeEmote(c.emoteId, c.id || i + 1);
-    if (safe !== c.emoteId) { c.emoteId = safe; fixed++; }
-  });
-  return commit(user, 'تحويل أي رقصات مدفوعة إلى مجانية', cfg, env,
-    [fixed ? ('🧹 حوّلت ' + fixed + ' رقصة غير مجانية إلى إيموتات مجانية مؤكدة 100% دون إيقاف أي حلقة.') : '✅ كل الرقصات مجانية بالفعل — لا يوجد أي إيموت مدفوع.'],
-    ['فحص الرقصات المجانية: ' + fixed]);
+  let kept = 0, freeCount = 0;
+  const freeSet = new Set((FREE.FREE_EMOTES || []).map(function (e) { return e && e.id; }));
+  (cfg.dances || []).forEach(function (d) { if (d && d.emoteId) { kept++; if (freeSet.has(d.emoteId)) freeCount++; } });
+  (cfg.customCommands || []).forEach(function (c) { if (c && c.emoteId) kept++; });
+  return commit(user, 'فحص الرقصات (بدون استبدال)', cfg, env,
+    ['✅ رقصاتك الحقيقية محفوظة كما هي (' + kept + ' حركة، منها ' + freeCount + ' مجانية معروفة). لا نستبدل أي إيموت مسبقاً؛ وأي رقصة يرفضها السيرفر (not free / owned by target) تُستبدل تلقائياً وقت التشغيل بحركة مجانية دون إيقاف الحلقة أو تغيير إعداداتك.'],
+    ['فحص الرقصات: ' + kept]);
 }
 
 function deleteCommand(user, body, env) {

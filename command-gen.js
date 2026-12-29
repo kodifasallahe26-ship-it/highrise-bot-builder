@@ -108,9 +108,20 @@
     const t = String(text || '');
     const list = Array.isArray(emoteList) && emoteList.length ? emoteList : [];
     const free = freeEmoteList();
-    // 1) معرّف مباشر (dance-xxx أو emote-xxx) — يُسمح فقط إن كان في القائمة المجانية المؤكدة
+    // 1) معرّف مباشر (dance-xxx أو emote-xxx) — يُقبل إن كان في كتالوج الرقصات الكامل (428)
     const mId = t.match(/\b(?:dance|emote|idle|sit|emoji)-[A-Za-z0-9_-]{2,}\b/);
-    if (mId && (!free.length || free.some(function (e) { return e.id === mId[0]; }))) return mId[0];
+    if (mId) {
+      if (list.length) { const hit = list.find(function (e) { return e.id === mId[0]; }); if (hit) return hit.id; }
+      else return mId[0];
+    }
+    // 1.5) تطابق الاسم الكامل مع كتالوج الرقصات الحقيقي أولاً (قبل البحث الجزئي في المجاني)
+    {
+      const cleanAll = cleanText(t).toLowerCase();
+      if (list.length && cleanAll.length >= 2) {
+        const exactAll = list.find(function (e) { return e.name && cleanText(e.name).toLowerCase() === cleanAll; });
+        if (exactAll) return exactAll.id;
+      }
+    }
     // 2) مطابقة أسماء الإيموتات المجانية المؤكدة أولاً
     if (free.length) {
       const cleanFree = cleanText(t).toLowerCase();
@@ -302,25 +313,35 @@
     const emoteList = opts.emotes || [];
     const cfg = opts.config || {};
     let emoteId = guessEmote(raw, emoteList);
+    // رقم الرقصة الأساسية: «من رقصة 12» / «رقم الرقصة 12» / «برقم 12» / «رقم 12»
+    let baseNumber = '';
+    const dancesAll = Array.isArray(cfg.dances) ? cfg.dances : [];
+    const numRefM = raw.match(/(?:من|على|نفس|رقم)\s*(?:ال)?(?:رقصه|رقصة|dance)?\s*(?:رقم)?\s*#?(\d{1,4})\b/i);
+    if (numRefM) {
+      const dd = dancesAll.find(function (x) { return String(x.words || '').split(/[،,]/)[0].trim() === String(Number(numRefM[1])); });
+      if (dd && dd.emoteId) { emoteId = String(dd.emoteId); baseNumber = String(numRefM[1]); }
+    }
     const quoted = extractQuoted(raw);
     let words = '';
     // استخراج «باسم X» أو «اسمها X» أو «X» بين تنصيص
-    const mName = raw.match(/(?:باسم|اسمها|اسم\s+الرقصه|اسم\s+الرقصة|اسمه)\s+[«"'`]?([^«»"'`،,\n]+?)(?:\s+(?:بإيموت|بايمونت|بحركه|بحركة|بيمونت|يعمل|تكون|تكون هي|من\s+رقص|emote)|[،,.\n]|$)/i);
+    const mName = raw.match(/(?:باسم|اسمها|اسم\s+الرقصه|اسم\s+الرقصة|اسمه)\s+[«"'`]?([^«»"'`،,\n]+?)(?:\s+(?:بإيموت|بايمونت|بحركه|بحركة|بيمونت|يعمل|تكون|تكون هي|من\s+رقص|رقم\s*(?:ال)?(?:رقصه|رقصة)?|emote)|[،,.\n]|$)/i);
     if (mName) words = mName[1].trim();
     else if (quoted.length) words = quoted.join('، ');
     if (!words) words = extractTriggerPhrase(raw, []);
+    // تنظيف أي لاحقة رقم من الاسم («جوست رقم 12» → «جوست»)
+    words = String(words || '').replace(/\s*(?:رقم\s*(?:ال)?(?:رقصه|رقصة)?|من\s*(?:ال)?(?:رقصه|رقصة)|برقم)\s*#?\d{1,4}\s*$/i, '').trim();
 
     const hasDance = emoteId || /رقصه|رقصة|رقص|dance/i.test(raw);
     if (!words) {
       return {
-        kind: 'dance', needs: 'name', emoteId: emoteId || '',
-        summary: 'أكيد! أضيف رقصة تتكرر تلقائياً ولا تتوقف إلا بـ «توقف». ' + (emoteId ? ('اخترت الحركة: ' + emoteId + '. ') : '') + 'بأي **اسم أو كلمة** تريد استدعاءها في الروم؟ (مثلاً: نوم سعيد، فرح، تيك جديد)'
+        kind: 'dance', needs: 'name', emoteId: emoteId || '', baseNumber: baseNumber,
+        summary: 'أكيد! أضيف رقصة تتكرر تلقائياً ولا تتوقف إلا بـ «توقف». ' + (emoteId ? ('اخترت الحركة: ' + emoteId + (baseNumber ? (' (رقم الرقصة ' + baseNumber + ')') : '') + '. ') : '') + 'بأي **اسم أو كلمة** تريد استدعاءها في الروم؟ (مثلاً: جوست، نوم سعيد، فرح)'
       };
     }
     if (!emoteId) {
       return {
-        kind: 'dance', needs: 'emote', words: words,
-        summary: 'ممتاز! الاسم الذي سيكتبه اللاعب هو «' + words + '». أي **رقصة/إيموت** تريدها؟ اكتب اسم الرقصة (مثل: ماكارينا، فلوس، نوم، جلوس) أو معرّفها مباشرة.'
+        kind: 'dance', needs: 'emote', words: words, baseNumber: baseNumber,
+        summary: 'ممتاز! الاسم الذي سيكتبه اللاعب هو «' + words + '». اكتب **رقم الرقصة** التي تريدها (مثلاً: 12) أو اسم الرقصة (مثل: ماكارينا، فلوس، نوم، جلوس) أو معرّفها مباشرة.'
       };
     }
 
@@ -346,6 +367,7 @@
       words: wordsFinal,
       name: words,
       emoteId: emoteId,
+      baseNumber: baseNumber,
       access: 'public',
       reply: '',
       repeat: true,
@@ -429,9 +451,15 @@
       next.words = extracted || wordsRaw.replace(/^[:：\s]+/, '').trim();
       if (prev.kind === 'dance') next.name = next.words;
     } else if (prev.needs === 'emote') {
-      const emoteId = guessEmote(raw, (opts && opts.emotes) || []);
+      let emoteId = guessEmote(raw, (opts && opts.emotes) || []);
+      const cfg0 = (opts && opts.config) || {};
+      const numOnly = String(raw || '').match(/(?:رقم\s*)?(\d{1,4})/);
+      if (numOnly) {
+        const dd = (cfg0.dances || []).find(function (x) { return String(x.words || '').split(/[،,]/)[0].trim() === String(Number(numOnly[1])); });
+        if (dd && dd.emoteId) { emoteId = String(dd.emoteId); next.baseNumber = String(numOnly[1]); }
+      }
       if (!emoteId) {
-        return Object.assign({}, prev, { summary: 'لم أتعرف على اسم الرقصة «' + raw + '». اكتب اسم رقصة معروفة (مثل: ماكارينا، فلوس، نوم) أو معرّفها مثل dance-macarena.' });
+        return Object.assign({}, prev, { summary: 'لم أتعرف على الرقصة «' + raw + '». اكتب **رقم الرقصة** (مثل: 12) أو اسم رقصة معروفة (مثل: ماكارينا، فلوس، نوم) أو معرّفها مثل dance-macarena.' });
       }
       next.emoteId = emoteId;
       // إضافة رقم غير مستخدم

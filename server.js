@@ -100,47 +100,115 @@ function defaultConfigFor(user) {
   return c;
 }
 
-// ترحيل لمرة واحدة: يثبّت تخطيط 5=جلوس، 14/15=نوم، 255-257 للرقصات المزاحة،
-// ويستبدل كل رقصة مدفوعة/ملصق/أداة بمجانية مؤكدة 100%، ثم يضع علامة _danceLayoutV2
+// ترحيل لمرة واحدة إلى تخطيط V3:
+// - كتالوج موحّد كامل (428 رقصة فريدة) من emotes.js + رقصات الملف + EDX + المدَد الحقيقية، بلا أي استبدال مسبق
+// - الحفاظ على الأرقام المهمة: 5=جلوس متقدم، 14/15=نوم (استلقاء)، 255/256/257=داب/تاب/سوبر رن
+// - الحفاظ على رقصات المستخدم المخصصة (namedCustom/repeat) وإعداداته (تفعيل/تعطيل، ردود) بلا تكرار
 function migrateDanceLayout(cfg) {
   if (!cfg || !cfg.settings) return false;
-  if (cfg.settings._danceLayoutV2 === true) return sanitizeFreeConfig(cfg);
+  if (cfg.settings._danceLayoutV3 === true) return sanitizeFreeConfig(cfg);
   const prev = Array.isArray(cfg.dances) ? cfg.dances : [];
-  const presetWords = new Set();
-  DEFAULT_CONFIG.dances.forEach(function (d) { CMD_GEN.splitWords(d.words).forEach(function (w) { presetWords.add(CMD_GEN.normLoose(w)); }); });
-  const extra = prev.filter(function (d) {
-    const ws = CMD_GEN.splitWords(d.words);
-    return ws.length && !ws.some(function (w) { return /^\d+$/.test(w.trim()) || presetWords.has(CMD_GEN.normLoose(w)); });
+  const defDances = clone(DEFAULT_CONFIG.dances);
+  const defWords = new Set();
+  const defIds = new Set();
+  defDances.forEach(function (d) {
+    defIds.add(String(d.id));
+    CMD_GEN.splitWords(d.words).forEach(function (w) { defWords.add(CMD_GEN.normLoose(w)); });
   });
-  cfg.dances = clone(DEFAULT_CONFIG.dances).concat(extra.map(function (d, i) {
-    const e = FREE.guardFreeEmote(d.emoteId, 'extra_' + i + '_' + (d.id || d.words));
-    return Object.assign({}, d, { emoteId: e, enabled: d.enabled !== false });
-  }));
+  // إعدادات المستخدم القديمة مرتبطة برقم الرقصة (وليس بمعرّفها الداخلي)
+  const prevByNum = new Map();
+  prev.forEach(function (d) {
+    if (!d) return;
+    const first = CMD_GEN.splitWords(d.words)[0];
+    if (first && /^\d+$/.test(first)) prevByNum.set(Number(first), d);
+  });
+  const KEY_NUMS = { 5: 1, 14: 1, 15: 1, 255: 1, 256: 1, 257: 1 };
+  const merged = defDances.map(function (d) {
+    const first = CMD_GEN.splitWords(d.words)[0];
+    const num = first && /^\d+$/.test(first) ? Number(first) : 0;
+    const old = num ? prevByNum.get(num) : null;
+    if (!old) return d;
+    const copy = Object.assign({}, d);
+    if (old.enabled === false && !KEY_NUMS[num]) copy.enabled = false;
+    if (old.reply && num > 156) copy.reply = old.reply;
+    if (old.sensitive === true && num > 156) copy.sensitive = true;
+    if (old.access === 'vip' || old.access === 'owner') copy.access = old.access;
+    return copy;
+  });
+  // رقصات المستخدم المخصصة فقط (ليست أرقام التخطيط القديم وليست مكررة لكلمات الكتالوج)
+  const extras = [];
+  prev.forEach(function (d) {
+    if (!d || !d.emoteId) return;
+    const ws = CMD_GEN.splitWords(d.words);
+    if (!ws.length) return;
+    const isNamed = d.namedCustom === true || d.repeat === true;
+    if (!isNamed) {
+      if (/^d\d+$/.test(String(d.id || ''))) return;
+      if (defIds.has(String(d.id))) return;
+      if (ws.every(function (w) { return /^\d+$/.test(String(w).trim()); })) return;
+      if (ws.every(function (w) { return defWords.has(CMD_GEN.normLoose(w)); })) return;
+    }
+    extras.push(Object.assign({}, d, { enabled: d.enabled !== false, emoteId: String(d.emoteId) }));
+  });
+  cfg.dances = merged.concat(extras);
+  cfg.settings._danceLayoutV3 = true;
   cfg.settings._danceLayoutV2 = true;
-  if (!cfg.settings.danceListWords) cfg.settings.danceListWords = DEFAULT_CONFIG.settings.danceListWords;
+  if (cfg.settings.welcomeWhisper === undefined) cfg.settings.welcomeWhisper = true;
   return sanitizeFreeConfig(cfg) || true;
 }
 
-// فلتر دائم يمنع إعادة إدخال أي إيموت غير مجاني من متصفح قديم أو إعدادات قديمة
+// فلتر دائم خفيف (V3): لا يستبدل أي إيموت حقيقي؛ فقط يضمن علامة التخطيط وكلمات قائمة الرقصات
 function sanitizeFreeConfig(cfg) {
   if (!cfg) return false;
   let changed = false;
-  (cfg.dances || []).forEach(function (d, i) {
-    if (!d || !d.emoteId) return;
-    const safe = FREE.guardFreeEmote(d.emoteId, d.id || String(i + 1) + ':' + d.words);
-    if (safe !== d.emoteId) { d.emoteId = safe; changed = true; }
-    if (d.enabled === false && FREE.isKnownNonFree(safe)) { d.enabled = true; changed = true; }
-  });
-  (cfg.customCommands || []).forEach(function (c, i) {
-    if (!c || !c.emoteId) return;
-    const safe = FREE.guardFreeEmote(c.emoteId, c.id || String(i + 1) + ':' + c.words);
-    if (safe !== c.emoteId) { c.emoteId = safe; changed = true; }
-  });
   if (cfg.settings) {
+    if (cfg.settings._danceLayoutV3 !== true) { cfg.settings._danceLayoutV3 = true; changed = true; }
     if (cfg.settings._danceLayoutV2 !== true) { cfg.settings._danceLayoutV2 = true; changed = true; }
     if (!cfg.settings.danceListWords) { cfg.settings.danceListWords = DEFAULT_CONFIG.settings.danceListWords; changed = true; }
   }
   return changed;
+}
+
+// رقصات مخصصة (مثل «جوست» من رقم رقصة) تُحفظ أيضاً في متغير بيئة HIGHRISE_CUSTOM_DANCES
+// لأن Render المجاني يمسح القرص عند كل إعادة تشغيل — بهذا لا تضيع رقصاتك أبداً
+function mergeEnvDances(cfg) {
+  if (!cfg || !Array.isArray(cfg.dances)) return 0;
+  let added = 0;
+  let list = null;
+  try { list = JSON.parse(process.env.HIGHRISE_CUSTOM_DANCES || 'null'); } catch (e) { list = null; }
+  if (!Array.isArray(list)) return 0;
+  list.forEach(function (ed) {
+    if (!ed || typeof ed !== 'object') return;
+    const emoteId = String(ed.emoteId || '').trim();
+    if (!emoteId) return;
+    const word = String(ed.word || ed.words || '').split(/[،,]/)[0].trim();
+    if (!word) return;
+    const exists = cfg.dances.some(function (d) {
+      return String(d.words || '').split(/[،,]/)[0].trim() === word || (d.namedCustom === true && String(d.name || '') === String(ed.name || word));
+    });
+    if (exists) return;
+    const num = String(ed.number || ed.newNumber || '');
+    let words = word;
+    const used = new Set(cfg.dances.map(function (d) { return String(d.words || '').split(/[،,]/)[0].trim(); }));
+    if (/^\d+$/.test(num)) {
+      if (!used.has(num)) words = word + '، ' + num;
+    } else {
+      let next = 1;
+      while (used.has(String(next))) next++;
+      words = word + '، ' + next;
+    }
+    cfg.dances.push({
+      id: 'env_' + word,
+      name: String(ed.name || word),
+      emoteId: emoteId,
+      sourceNumber: String(ed.sourceNumber || ed.baseNumber || ''),
+      words: words,
+      reply: '', sensitive: false, enabled: true, repeat: true, namedCustom: true,
+      access: ed.access === 'vip' || ed.access === 'owner' ? ed.access : 'public'
+    });
+    added++;
+  });
+  return added;
 }
 
 function loadAccount(user) {
@@ -167,11 +235,18 @@ function loadAccount(user) {
       if (String(user) === DEFAULT_USER) {
         if (process.env.HIGHRISE_TOKEN && !String(merged.bot.token || '').trim()) merged.bot.token = String(process.env.HIGHRISE_TOKEN).trim();
         if (process.env.HIGHRISE_ROOM && !String(merged.bot.roomId || '').trim()) merged.bot.roomId = String(process.env.HIGHRISE_ROOM).trim();
+        mergeEnvDances(merged);
+      }
+      // مهم: DEFAULT_CONFIG الجديد يحمل _danceLayoutV3=true — إن كان الحساب المحفوظ قديماً (بلا V3)
+      // يجب ألا ترث علامة V3 من الافتراضي حتى يعمل الترحيل فعلاً على تخطيطه القديم
+      if (saved.settings && saved.settings._danceLayoutV3 !== true) {
+        delete merged.settings._danceLayoutV3;
+        delete merged.settings._danceLayoutV2;
       }
       migrated = migrateDanceLayout(merged);
       if (migrated) {
         try { saveAccount(user, merged); } catch (e) {}
-        console.log('[Server] ✅ تم ترحيل تخطيط الرقصات المجاني (_danceLayoutV2) للحساب', user);
+        console.log('[Server] ✅ تم ترحيل تخطيط الرقصات المجاني (_danceLayoutV3) للحساب', user);
       }
       return merged;
     }
@@ -180,6 +255,7 @@ function loadAccount(user) {
   if (String(user) === DEFAULT_USER) {
     if (process.env.HIGHRISE_TOKEN) def.bot.token = String(process.env.HIGHRISE_TOKEN).trim();
     if (process.env.HIGHRISE_ROOM) def.bot.roomId = String(process.env.HIGHRISE_ROOM).trim();
+    mergeEnvDances(def);
   }
   migrateDanceLayout(def);
   return def;
@@ -298,6 +374,12 @@ function runDoctor(user, problem) {
       bt.welcomeMessage = 'أهلاً بك يا {name} 👋 مرحباً في الروم! اكتب «اوامر» لمعرفة أوامر البوت 🎉';
       changed = true; note('تحديث رسالة الترحيب لتذكر اسم اللاعب');
     }
+    if (st.farewellOnLeave === false) { st.farewellOnLeave = true; changed = true; note('تفعيل الوداع عند الخروج'); }
+    const defSt = (DEFAULT_CONFIG && DEFAULT_CONFIG.settings) || {};
+    const msgKeys = ['welcomeOwner', 'welcomeRoomOwner', 'welcomeAdmin', 'welcomeVip', 'welcomePublic', 'farewellOwner', 'farewellRoomOwner', 'farewellAdmin', 'farewellVip', 'farewellPublic'];
+    let filled = 0;
+    msgKeys.forEach(function (k) { if (!st[k] || !String(st[k]).trim()) { st[k] = defSt[k] || ''; filled++; } });
+    if (filled) { changed = true; note('استكمال رسائل الترحيب/الوداع لكل فئة (' + filled + ')'); }
   }
 
   // 3) الانتقالات والإحداثيات الوهمية
@@ -519,7 +601,7 @@ function extraBotInfo(def) {
   const st = rec ? rec.status : { connected: false, error: null, startedAt: null, botUserId: null };
   return {
     id: def.id, name: def.name, roomId: def.roomId || '',
-    tokenSet: !!String(def.token || process.env.HIGHRISE_TOKEN || '').trim(),
+    tokenSet: !!String(def.token || '').trim(),
     tokenPreview: maskToken(def.token),
     autoStart: def.autoStart !== false,
     running: !!rec, connected: !!st.connected,
@@ -544,15 +626,16 @@ function startExtraBot(def) {
   const id = String(def.id || '');
   if (!id || id === 'main') return false;
   stopExtraBot(id, true);
-  const token = String(def.token || process.env.HIGHRISE_TOKEN || '').trim();
+  // كل بوت إضافي له توكنه الخاص فقط — لا نستخدم توكن البوت الرئيسي أبداً
+  const token = String(def.token || '').trim();
   const roomId = String(def.roomId || '').trim();
   if (!token || !roomId) {
-    pushLog('⚠️ البوت «' + def.name + '» يحتاج API Token و Room ID', 'error', true);
+    pushLog('⚠️ البوت «' + def.name + '» يحتاج API Token و Room ID خاصين به', 'error', true);
     return false;
   }
   const base = clone(config || loadAccount(DEFAULT_USER));
   base.bot = Object.assign({}, base.bot, { name: def.name, token: token, roomId: roomId });
-  const rec = { status: { connected: false, botUserId: null, startedAt: Date.now(), error: null }, runtime: null };
+  const rec = { status: { connected: false, botUserId: null, startedAt: Date.now(), error: null }, runtime: null, token: token, roomId: roomId, name: def.name };
   extraRuntimes.set(id, rec);
   const runCfg = Object.assign(base, {
     noExit: true, noConsole: true,
@@ -571,9 +654,10 @@ function startExtraBot(def) {
     onConfigChange: function (newCfg) {
       try {
         const c = clone(config || loadAccount(DEFAULT_USER));
+        // كل بوت إضافي يبقى في غرفته الخاصة وتوكنه الخاص دائماً
         c.bot = Object.assign({}, c.bot, { name: def.name, token: token, roomId: roomId });
         const rt = extraRuntimeOf(id);
-        if (rt && typeof rt.runtime.updateConfig === 'function') rt.runtime.updateConfig(c);
+        if (rt && typeof rt.runtime.updateConfig === 'function') rt.runtime.updateConfig(c, { keepConnection: true });
         pushLog('✅ حفظ تلقائي من داخل اللعبة للبوت «' + def.name + '»', 'info', true);
       } catch (e) {}
     }
@@ -618,10 +702,14 @@ function syncExtraBotsConfig() {
   extraBotDefs.forEach(function (def) {
     const rec = extraRuntimeOf(def.id);
     if (!rec || !rec.runtime || typeof rec.runtime.updateConfig !== 'function') return;
+    // لا نمرّر أبداً غرفة البوت الرئيسي أو توكنه لبوت إضافي: كل بوت مستقل بغرفته
+    const ownToken = rec.token || def.token || '';
+    const ownRoom = rec.roomId || def.roomId || '';
+    if (!ownToken || !ownRoom) return;
     try {
       const c = clone(config);
-      c.bot = Object.assign({}, c.bot, { name: def.name, token: def.token || process.env.HIGHRISE_TOKEN || c.bot.token, roomId: def.roomId || c.bot.roomId });
-      rec.runtime.updateConfig(c);
+      c.bot = Object.assign({}, c.bot, { name: def.name, token: ownToken, roomId: ownRoom });
+      rec.runtime.updateConfig(c, { keepConnection: true });
     } catch (e) {}
   });
 }
@@ -1100,6 +1188,7 @@ const server = http.createServer(async function (req, res) {
       else if (p === '/api/exec') {
         if (!bot || !status.connected) { json(res, 400, { ok: false, error: 'البوت غير متصل بالروم' }); return; }
         const action = String(body.action || '');
+        let execReplies = null;
         if (action === 'chat') {
           const text = String(body.text || '').trim(); if (!text) { json(res, 400, { ok:false, error:'اكتب رسالة' }); return; }
           bot.sendChat(text, body.targetUserId || null);
@@ -1113,13 +1202,18 @@ const server = http.createServer(async function (req, res) {
           bot.teleport(target, { x: body.x, y: body.y, z: body.z, facing: body.facing || 'FrontRight' });
         } else if (action === 'run') {
           const text = String(body.text || '').trim(); if (!text) { json(res, 400, { ok:false, error:'اكتب الأمر' }); return; }
-          if (typeof bot.runCommandText === 'function') bot.runCommandText(text, body.username || currentOwner || DEFAULT_USER);
+          if (typeof bot.runCommandText === 'function') {
+            const rr = await bot.runCommandText(text, body.username || currentOwner || DEFAULT_USER);
+            if (Array.isArray(rr)) execReplies = rr;
+          }
           else { json(res, 400, { ok:false, error:'هذه الميزة تحتاج إعادة تشغيل البوت بعد التحديث' }); return; }
         } else {
           json(res, 400, { ok:false, error:'إجراء غير معروف' }); return;
         }
         const entry = { time: new Date().toLocaleTimeString('ar'), type: 'manual_' + action, user: 'المالك', text: String(body.text || body.emoteId || action).slice(0,120), ok: true };
         commandLog.push(entry); if (commandLog.length > 300) commandLog.shift(); broadcast('command', entry, true);
+        json(res, 200, { ok: true, action: action, replies: execReplies, state: getState() });
+        return;
       }
       else if (p === '/api/doctor') {
         const out = runDoctor(user, body.problem || '');
@@ -1174,7 +1268,8 @@ const server = http.createServer(async function (req, res) {
         if (body.roomId) def.roomId = String(body.roomId).trim();
         if (body.autoStart !== undefined) def.autoStart = body.autoStart !== false;
         saveExtraBotDefs();
-        if (extraRuntimeOf(id)) startExtraBot(def);
+        if (def.autoStart === false) stopExtraBot(id, true);
+        else if (extraRuntimeOf(id)) startExtraBot(def);
         pushLog('✏️ حدّثت إعدادات البوت «' + def.name + '»', 'info', true);
         json(res, 200, { ok: true, bots: getBotList(), state: getState() });
         return;

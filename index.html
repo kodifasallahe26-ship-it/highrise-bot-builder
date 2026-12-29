@@ -167,15 +167,39 @@
 
       <div class="grid-2">
         <div class="card">
-          <div class="card-head"><h2>💬 الرسائل والترحيب</h2></div>
+          <div class="card-head"><h2>💬 الرسائل والترحيب والوداع</h2></div>
           <div class="toggle-row">
-            <div><strong>رسالة ترحيب عند دخول لاعب</strong><small>تُهمس للاعب الجديد فور دخوله الروم</small></div>
+            <div><strong>ترحيب عند دخول لاعب</strong><small>رسالة خاصة لكل فئة: المالك / صاحب الروم / المشرف / VIP / العام</small></div>
             <label class="switch"><input type="checkbox" data-bind="settings.welcomeOnJoin" /><span></span></label>
           </div>
+          <div class="toggle-row">
+            <div><strong>إرسال الترحيب همساً (خاص)</strong><small>عند الإيقاف يُرسل الترحيب في شات الروم</small></div>
+            <label class="switch"><input type="checkbox" data-bind="settings.welcomeWhisper" /><span></span></label>
+          </div>
+          <div class="toggle-row">
+            <div><strong>وداع عند خروج لاعب</strong><small>رسالة خاصة لكل فئة مع اختيار عشوائي لرسائل اللاعبين العاديين</small></div>
+            <label class="switch"><input type="checkbox" data-bind="settings.farewellOnLeave" /><span></span></label>
+          </div>
           <div class="form-row">
-            <label>نص الترحيب</label>
+            <label>نص الترحيب القديم (احتياطي) <small>يُستخدم إن كانت رسائل الفئة فارغة</small></label>
             <textarea rows="2" data-bind="bot.welcomeMessage"></textarea>
           </div>
+          <details style="margin-top:10px">
+            <summary style="cursor:pointer;font-weight:700">رسائل الترحيب حسب الفئة <small>(سطر لكل رسالة — {name} لاسم اللاعب)</small></summary>
+            <div class="form-row"><label>👑 المالك</label><textarea rows="2" data-bind="settings.welcomeOwner"></textarea></div>
+            <div class="form-row"><label>🏠 صاحب الروم</label><textarea rows="2" data-bind="settings.welcomeRoomOwner"></textarea></div>
+            <div class="form-row"><label>🛡️ المشرفون</label><textarea rows="2" data-bind="settings.welcomeAdmin"></textarea></div>
+            <div class="form-row"><label>⭐ VIP</label><textarea rows="2" data-bind="settings.welcomeVip"></textarea></div>
+            <div class="form-row"><label>👤 اللاعبون العاديون <small>(عدة أسطر = اختيار عشوائي)</small></label><textarea rows="4" data-bind="settings.welcomePublic"></textarea></div>
+          </details>
+          <details style="margin-top:10px">
+            <summary style="cursor:pointer;font-weight:700">رسائل الوداع عند الخروج حسب الفئة <small>(سطر لكل رسالة — {name} لاسم اللاعب)</small></summary>
+            <div class="form-row"><label>👑 المالك</label><textarea rows="2" data-bind="settings.farewellOwner"></textarea></div>
+            <div class="form-row"><label>🏠 صاحب الروم</label><textarea rows="2" data-bind="settings.farewellRoomOwner"></textarea></div>
+            <div class="form-row"><label>🛡️ المشرفون</label><textarea rows="2" data-bind="settings.farewellAdmin"></textarea></div>
+            <div class="form-row"><label>⭐ VIP</label><textarea rows="2" data-bind="settings.farewellVip"></textarea></div>
+            <div class="form-row"><label>👤 اللاعبون العاديون <small>(عدة أسطر = اختيار عشوائي)</small></label><textarea rows="4" data-bind="settings.farewellPublic"></textarea></div>
+          </details>
           <div class="form-row">
             <label>عنوان قائمة المساعدة</label>
             <input type="text" data-bind="bot.helpTitle" />
@@ -219,25 +243,23 @@
         <div class="form-grid-3">
           <div class="form-row">
             <label>الاسم / الكلمة في الروم *</label>
-            <input type="text" id="namedDanceWord" placeholder="مثال: كيكي، فرح، نوم2" />
-            <small class="field-help">كلمة واحدة بلا مسافات، وتُكتب وحدها في الشات</small>
+            <input type="text" id="namedDanceWord" placeholder="مثال: جوست، كيكي، فرح" />
+            <small class="field-help">كلمة واحدة بلا مسافات، وتُكتب وحدها في الشات (يُضاف لها رقم جديد تلقائياً)</small>
           </div>
           <div class="form-row">
-            <label>اختر الرقصة الأساسية</label>
-            <select id="namedDanceEmote"></select>
-            <small class="field-help">كل الخيارات مجانية 100% ومضمونة لكل اللاعبين</small>
+            <label>اكتب رقم الرقصة *</label>
+            <input type="number" id="namedDanceBaseNumber" min="1" max="428" step="1" inputmode="numeric" placeholder="مثال: 12 (من 1 إلى 428)" />
+            <small class="field-help" id="namedDanceBaseHint">اكتب رقم الرقصة التي ستؤديها هذه الكلمة — نفس أرقام تبويب «الرقصات». مثال: تكتب «جوست» ورقم 12، وعندها «جوست» وحدها في الروم تؤدي الرقصة رقم 12 وتتكرر حتى «توقف».</small>
           </div>
           <div class="form-row">
-            <label>رقم إضافي اختياري + الصلاحية</label>
-            <div style="display:flex;gap:8px">
-              <input type="text" id="namedDanceNumber" placeholder="رقم جديد (اختياري)" style="flex:1" />
-              <select id="namedDanceAccess" style="max-width:130px"><option value="public">عام</option><option value="vip">VIP</option></select>
-            </div>
+            <label>الصلاحية</label>
+            <select id="namedDanceAccess"><option value="public">عام (للجميع)</option><option value="vip">VIP فقط</option></select>
+            <small class="field-help">الرقصة الأصلية تبقى بإيموتها الحقيقي، وتُستبدل تلقائياً وقت التشغيل فقط إن رفضها السيرفر</small>
           </div>
         </div>
         <div class="form-actions">
-          <button class="btn btn-primary" id="btnAddNamedDance">➕ إضافة وتشغيل فوري</button>
-          <button class="btn btn-soft" id="btnFixPaidDances">🧹 تحويل أي رقصات مدفوعة إلى مجانية</button>
+          <button class="btn btn-primary" id="btnAddNamedDance">➕ إضافة (تتكرر حتى «توقف»)</button>
+          <button class="btn btn-soft" id="btnFixPaidDances">🔍 فحص الرقصات (بلا استبدال)</button>
         </div>
         <div id="namedDanceList" style="margin-top:12px"></div>
       </div>
@@ -679,7 +701,8 @@
           <button class="btn btn-primary" id="btnRealRun">▶ تنفيذ الأمر الآن</button>
           <button class="btn btn-soft" id="btnRealRefresh">تحديث سجل التنفيذ</button>
         </div>
-        <div class="hint-box">ملاحظة: تنفيذ أمر من هنا يمر بنفس منطق البوت الحقيقي (صلاحيات/كولداون/رد). أوامر “ضع انتقال هنا” تحتاج موقع اللاعب الحقيقي داخل الروم.</div>
+        <pre class="code-box" id="realCmdResult" style="display:none;margin-top:12px;white-space:pre-wrap;line-height:1.9"></pre>
+        <div class="hint-box">ملاحظة: تنفيذ أمر من هنا يمر بنفس منطق البوت الحقيقي (صلاحيات/كولداون/رد). «حفظ موقع الانتقال» أو «حفظ &lt;اسم&gt;» يحفظ موقع البوت الحقيقي في الروم ثم «الانتقال»/«اذهب &lt;اسم&gt;» ينقل مباشرة إلى نفس الإحداثيات.</div>
       </div>
 
       <div class="card" style="margin-bottom:18px">
