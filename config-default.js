@@ -457,7 +457,6 @@ window.DEFAULT_CONFIG = {
     "emote-receive-happy": 4.3,
     "emote-pose12": 4.1,
     "dance-freshprince": 11,
-    "dance-mine": 11,
     "dance-popularvibe": 11,
     "dance-swagbounce": 11,
     "dance-woah": 8,
@@ -484,7 +483,6 @@ window.DEFAULT_CONFIG = {
     "hcc-jetpack": 8,
     "idle-howl": 10,
     "idle-laying-phone-talking": 22,
-    "idle-loop-tired": 22,
     "dance-running-man": 9.5,
     "sit-cute": 15,
     "sit-ground-crossed": 20,
@@ -500,7 +498,6 @@ window.DEFAULT_CONFIG = {
     "emote-sixseven": 4.7,
     "emote-sixseve-noimg": 4.7,
     "emote-scuba-dance": 8.5,
-    "emote-faint": 6,
     "dance-argentine": 10,
     "dance-ballroom": 10,
     "dance-belly": 10,
@@ -513,13 +510,11 @@ window.DEFAULT_CONFIG = {
     "dance-folk": 10,
     "dance-foxtrot": 10,
     "dance-freestyle": 10,
-    "dance-hip-hop": 10,
     "dance-jazz": 10,
     "dance-jive": 10,
     "dance-latin": 10,
     "dance-merengue": 10,
     "dance-modern": 10,
-    "dance-moonwalk": 10,
     "dance-paso": 10,
     "dance-quickstep": 10,
     "dance-robot2": 10,
@@ -534,7 +529,6 @@ window.DEFAULT_CONFIG = {
     "dance-viennese": 10,
     "dance-waltz": 10,
     "emote-bow2": 6,
-    "emote-clap": 6,
     "emote-curtsy2": 6,
     "emote-dance1": 6,
     "emote-dance2": 6,
@@ -544,19 +538,14 @@ window.DEFAULT_CONFIG = {
     "emote-lagughing": 1.13,
     "emote-mad": 6,
     "emote-microphone": 6,
-    "emote-mindblown": 6,
     "emote-nod": 6,
     "emote-piano": 6,
-    "emote-point": 6,
     "emote-shake": 6,
-    "emote-shrug": 6,
     "emote-sing": 6,
-    "emote-sleepy": 6,
     "emote-thewave": 6,
     "emote-thumbsup": 6,
     "emote-violin": 6,
-    "idle_relaxed": 7,
-    "Idle_zombie": 20
+    "idle_relaxed": 7
   },
   "dances": [
     {
@@ -590,7 +579,7 @@ window.DEFAULT_CONFIG = {
       "id": "d4",
       "name": "Moonwalk",
       "emoteId": "emote-gordonshuffle",
-      "words": "4، مون ووك",
+      "words": "4، مون ووك، 391",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -653,7 +642,7 @@ window.DEFAULT_CONFIG = {
       "id": "d11",
       "name": "Tired",
       "emoteId": "emote-tired",
-      "words": "11، Tired",
+      "words": "11، Tired، 357",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -1013,7 +1002,7 @@ window.DEFAULT_CONFIG = {
       "id": "d51",
       "name": "Faint",
       "emoteId": "emote-fainting",
-      "words": "51، Faint",
+      "words": "51، Faint، 59",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -1077,15 +1066,6 @@ window.DEFAULT_CONFIG = {
       "name": "Blast Off",
       "emoteId": "emote-disappear",
       "words": "58، Blast Off",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
-      "id": "d59",
-      "name": "Faint",
-      "emoteId": "emote-faint",
-      "words": "59، Faint Drop",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -1202,7 +1182,7 @@ window.DEFAULT_CONFIG = {
       "id": "d72",
       "name": "Zombie",
       "emoteId": "idle_zombie",
-      "words": "72",
+      "words": "72، 428",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -1409,7 +1389,7 @@ window.DEFAULT_CONFIG = {
       "id": "d95",
       "name": "Sleepy",
       "emoteId": "idle-sleep",
-      "words": "95",
+      "words": "95، 423",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -2192,7 +2172,7 @@ window.DEFAULT_CONFIG = {
       "id": "d182",
       "name": "Point",
       "emoteId": "emoji-there",
-      "words": "182",
+      "words": "182، 419",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -2273,7 +2253,7 @@ window.DEFAULT_CONFIG = {
       "id": "d191",
       "name": "Mind Blown",
       "emoteId": "emoji-mind-blown",
-      "words": "191",
+      "words": "191، 416",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -2363,7 +2343,7 @@ window.DEFAULT_CONFIG = {
       "id": "d201",
       "name": "Clap",
       "emoteId": "emoji-clapping",
-      "words": "201",
+      "words": "201، 406",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -2966,7 +2946,7 @@ window.DEFAULT_CONFIG = {
       "id": "d268",
       "name": "Hip Hop Dance",
       "emoteId": "dance-hiphop",
-      "words": "268",
+      "words": "268، 385",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -3038,7 +3018,7 @@ window.DEFAULT_CONFIG = {
       "id": "d276",
       "name": "Mine Dance",
       "emoteId": "mining-mine",
-      "words": "276",
+      "words": "276، 331",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -3146,7 +3126,7 @@ window.DEFAULT_CONFIG = {
       "id": "d288",
       "name": "Shrug",
       "emoteId": "emoji-shush",
-      "words": "288",
+      "words": "288، 421",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -3530,15 +3510,6 @@ window.DEFAULT_CONFIG = {
       "enabled": true
     },
     {
-      "id": "d331",
-      "name": "Mine Dance",
-      "emoteId": "dance-mine",
-      "words": "331",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
       "id": "d332",
       "name": "Popular Vibe",
       "emoteId": "dance-popularvibe",
@@ -3759,15 +3730,6 @@ window.DEFAULT_CONFIG = {
       "name": "Laying Phone Talk",
       "emoteId": "idle-laying-phone-talking",
       "words": "356",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
-      "id": "d357",
-      "name": "Tired",
-      "emoteId": "idle-loop-tired",
-      "words": "357",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -4016,15 +3978,6 @@ window.DEFAULT_CONFIG = {
       "enabled": true
     },
     {
-      "id": "d385",
-      "name": "Hip Hop",
-      "emoteId": "dance-hip-hop",
-      "words": "385",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
       "id": "d386",
       "name": "Jazz",
       "emoteId": "dance-jazz",
@@ -4065,15 +4018,6 @@ window.DEFAULT_CONFIG = {
       "name": "Modern Dance",
       "emoteId": "dance-modern",
       "words": "390",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
-      "id": "d391",
-      "name": "Moonwalk",
-      "emoteId": "dance-moonwalk",
-      "words": "391",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -4205,15 +4149,6 @@ window.DEFAULT_CONFIG = {
       "enabled": true
     },
     {
-      "id": "d406",
-      "name": "Clap",
-      "emoteId": "emote-clap",
-      "words": "406",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
       "id": "d407",
       "name": "Curtsy 2",
       "emoteId": "emote-curtsy2",
@@ -4295,15 +4230,6 @@ window.DEFAULT_CONFIG = {
       "enabled": true
     },
     {
-      "id": "d416",
-      "name": "Mind Blown",
-      "emoteId": "emote-mindblown",
-      "words": "416",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
       "id": "d417",
       "name": "Nod",
       "emoteId": "emote-nod",
@@ -4322,15 +4248,6 @@ window.DEFAULT_CONFIG = {
       "enabled": true
     },
     {
-      "id": "d419",
-      "name": "Point",
-      "emoteId": "emote-point",
-      "words": "419",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
       "id": "d420",
       "name": "Shake",
       "emoteId": "emote-shake",
@@ -4340,28 +4257,10 @@ window.DEFAULT_CONFIG = {
       "enabled": true
     },
     {
-      "id": "d421",
-      "name": "Shrug",
-      "emoteId": "emote-shrug",
-      "words": "421",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
       "id": "d422",
       "name": "Sing",
       "emoteId": "emote-sing",
       "words": "422",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
-      "id": "d423",
-      "name": "Sleepy",
-      "emoteId": "emote-sleepy",
-      "words": "423",
       "reply": "",
       "sensitive": false,
       "enabled": true
@@ -4398,15 +4297,6 @@ window.DEFAULT_CONFIG = {
       "name": "Idle Relaxed",
       "emoteId": "idle_relaxed",
       "words": "427",
-      "reply": "",
-      "sensitive": false,
-      "enabled": true
-    },
-    {
-      "id": "d428",
-      "name": "Idle Zombie",
-      "emoteId": "Idle_zombie",
-      "words": "428",
       "reply": "",
       "sensitive": false,
       "enabled": true

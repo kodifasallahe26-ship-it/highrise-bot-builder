@@ -9,6 +9,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { spawn } = require('child_process');
 const createHighriseBot = require('./bot-runtime.js');
 const FREE = require('./free-emotes.js');
@@ -25,6 +26,23 @@ const CF_URL = 'https://github.com/cloudflare/cloudflared/releases/latest/downlo
 const DEFAULT_USER = process.env.BOT_USER || 'AmjedKd';
 const DEFAULT_PASS = process.env.BOT_PASS || 'bab2001dz555';
 const USERS_PATH = path.join(ACCOUNTS_DIR, '_users.json');
+
+/* ============ إعدادات النسخ الاحتياطي السحابي التلقائي ============
+ * كل تعديل من اللوحة (بوتات إضافية، رقصات مسماة، إعدادات، حسابات) يُحفظ تلقائياً في متغير بيئة
+ * على Render عبر Render API، ويُسترجَع تلقائياً عند أي إعادة نشر/تشغيل — بلا أي خطوات إضافية.
+ * التخزين مضغوط (gzip + base64) ليكون صغيراً (حوالي 8KB فقط). */
+const CLOUD_KEY = String(process.env.RENDER_API_KEY || process.env.HR_CLOUD_KEY || '').trim();
+const CLOUD_SERVICE = String(process.env.RENDER_SERVICE_ID || process.env.HR_CLOUD_SERVICE || '').trim();
+const CLOUD_VAR = String(process.env.HR_CLOUD_VAR || 'HR_CLOUD_STATE').trim() || 'HR_CLOUD_STATE';
+const CLOUD_ENABLED = !!(CLOUD_KEY && CLOUD_SERVICE) && process.env.HR_CLOUD_DISABLE !== 'true';
+let cloudReady = false;
+let cloudDirty = false;
+let cloudSaving = false;
+let cloudTimer = null;
+let cloudLastHash = '';
+let cloudLastSyncAt = null;
+let cloudError = null;
+let cloudFilesCount = 0;
 
 // جلسة ثابتة عبر إعادة النشر (الاستضافة السحابية لا تحفظ الملفات)
 const SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256')
@@ -59,7 +77,7 @@ function loadUsers() {
   fs.writeFileSync(USERS_PATH, JSON.stringify(db, null, 2), 'utf8');
   return db;
 }
-function saveUsers(db) { fs.writeFileSync(USERS_PATH, JSON.stringify(db, null, 2), 'utf8'); }
+function saveUsers(db) { fs.writeFileSync(USERS_PATH, JSON.stringify(db, null, 2), 'utf8'); cloudSchedule(); }
 let usersDb = loadUsers();
 // ensure owner exists
 if (!usersDb.owner || usersDb.owner.username !== DEFAULT_USER) {
@@ -101,7 +119,7 @@ function defaultConfigFor(user) {
 }
 
 // ترحيل لمرة واحدة إلى تخطيط V3:
-// - كتالوج موحّد كامل (428 رقصة فريدة) من emotes.js + رقصات الملف + EDX + المدَد الحقيقية، بلا أي استبدال مسبق
+// - كتالوج موحّد كامل (417 رقصة فريدة بلا أي تكرار في الإيموت أو الاسم) من emotes.js + رقصات الملف + EDX + المدَد الحقيقية، بلا أي استبدال مسبق
 // - الحفاظ على الأرقام المهمة: 5=جلوس متقدم، 14/15=نوم (استلقاء)، 255/256/257=داب/تاب/سوبر رن
 // - الحفاظ على رقصات المستخدم المخصصة (namedCustom/repeat) وإعداداته (تفعيل/تعطيل، ردود) بلا تكرار
 function migrateDanceLayout(cfg) {
@@ -157,7 +175,41 @@ function migrateDanceLayout(cfg) {
   return sanitizeFreeConfig(cfg) || true;
 }
 
-// فلتر دائم خفيف (V3): لا يستبدل أي إيموت حقيقي؛ فقط يضمن علامة التخطيط وكلمات قائمة الرقصات
+// مفتاح موحّد للإيموت (يتجاهل حالة الأحرف والشرطات) ولمفتاح اسم الرقصة
+function danceEmoteKey(e) { return String(e || '').trim().toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function danceNameKey(n) { return String(n || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' '); }
+
+// إزالة الرقصات الأساسية المكررة (نفس الإيموت أو نفس الاسم): تُبقى الرقصة الأصلية مرة واحدة فقط
+// ويُضاف رقم الرقصة المكررة كمرادف على الرقصة الأصلية حتى كتابة الرقم القديم تشغّل نفس الرقصة بلا تكرار في القائمة.
+// رقصات المستخدم المخصصة (namedCustom/repeat) لا تُحذف أبداً.
+function dedupeBaseDances(cfg) {
+  if (!cfg || !Array.isArray(cfg.dances)) return false;
+  const seenE = new Map(), seenN = new Map();
+  const out = [];
+  let changed = false;
+  cfg.dances.forEach(function (d) {
+    if (!d || typeof d !== 'object') { changed = true; return; }
+    if (d.namedCustom === true || d.repeat === true) { out.push(d); return; }
+    const ek = danceEmoteKey(d.emoteId), nk = danceNameKey(d.name);
+    const dup = (ek && seenE.get(ek)) || (nk && seenN.get(nk)) || null;
+    if (dup) {
+      const num = String(d.words || '').split(/[،,]/)[0].trim();
+      if (/^\d+$/.test(num)) {
+        const words = String(dup.words || '').split(/[،,]/).map(function (x) { return x.trim(); }).filter(Boolean);
+        if (words.indexOf(num) === -1) dup.words = words.concat([num]).join('، ');
+      }
+      changed = true;
+      return;
+    }
+    if (ek) seenE.set(ek, d);
+    if (nk) seenN.set(nk, d);
+    out.push(d);
+  });
+  if (out.length !== cfg.dances.length) cfg.dances = out;
+  return changed;
+}
+
+// فلتر دائم خفيف (V3): لا يستبدل أي إيموت حقيقي؛ يضمن علامة التخطيط، كلمات قائمة الرقصات، وإزالة التكرار
 function sanitizeFreeConfig(cfg) {
   if (!cfg) return false;
   let changed = false;
@@ -166,6 +218,7 @@ function sanitizeFreeConfig(cfg) {
     if (cfg.settings._danceLayoutV2 !== true) { cfg.settings._danceLayoutV2 = true; changed = true; }
     if (!cfg.settings.danceListWords) { cfg.settings.danceListWords = DEFAULT_CONFIG.settings.danceListWords; changed = true; }
   }
+  if (dedupeBaseDances(cfg)) changed = true;
   return changed;
 }
 
@@ -264,6 +317,7 @@ function loadAccount(user) {
 function saveAccount(user, cfg) {
   cfg.__savedAt = Date.now();
   fs.writeFileSync(accountPath(user), JSON.stringify(cfg, null, 2), 'utf8');
+  cloudSchedule();
 }
 
 function applyLiveConfig(user) {
@@ -428,7 +482,7 @@ function liveConnected() {
 function getState() {
   status.connected = liveConnected();
   if (status.connected) status.error = null;
-  return { running: !!bot, status: status, config: config, owner: currentOwner, tunnel: getTunnelState(), watchdog: watchdogEnabled, commandLog: commandLog.slice(-120), bots: getBotList() };
+  return { running: !!bot, status: status, config: config, owner: currentOwner, tunnel: getTunnelState(), watchdog: watchdogEnabled, commandLog: commandLog.slice(-120), bots: getBotList(), cloudBackup: { enabled: CLOUD_ENABLED, ready: cloudReady, saving: cloudSaving, lastSyncAt: cloudLastSyncAt, files: cloudFilesCount, error: cloudError } };
 }
 
 function getTunnelState() {
@@ -561,7 +615,13 @@ function stopBot(silent) {
 
 /* ============ إدارة عدة بوتات في نفس الموقع (للمالك فقط) ============ */
 function botSlug(s) {
-  return String(s || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32);
+  const raw = String(s || '').trim().toLowerCase();
+  if (!raw) return '';
+  const ascii = raw.replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!/[^\x00-\x7F]/.test(raw) && ascii) return ascii.slice(0, 32);
+  // الأسماء العربية/غير اللاتينية: معرّف ثابت قصير من بصمة الاسم (يمنع التعارض ويسمح بأي اسم)
+  const h = crypto.createHash('sha1').update(raw).digest('hex').slice(0, 8);
+  return ((ascii ? ascii.slice(0, 20) + '_' : 'bot_') + h).slice(0, 32);
 }
 function maskToken(t) {
   const s = String(t || '');
@@ -589,11 +649,12 @@ function loadExtraBotDefs() {
     if (d.autoStart !== undefined) rec.autoStart = d.autoStart !== false;
     map.set(id, rec);
   });
-  extraBotDefs = Array.from(map.values()).slice(0, 12);
+  extraBotDefs = Array.from(map.values()).slice(0, 50);
   return extraBotDefs;
 }
 function saveExtraBotDefs() {
   try { fs.mkdirSync(ACCOUNTS_DIR, { recursive: true }); fs.writeFileSync(BOTS_FILE, JSON.stringify(extraBotDefs, null, 2), 'utf8'); } catch (e) {}
+  cloudSchedule();
 }
 function extraRuntimeOf(id) { return extraRuntimes.get(String(id)) || null; }
 function extraBotInfo(def) {
@@ -1250,7 +1311,7 @@ const server = http.createServer(async function (req, res) {
         if (!id || id === 'main') { json(res, 400, { ok: false, error: 'الاسم غير صالح أو محجوز للبوت الرئيسي' }); return; }
         const existing = extraBotDefs.find(function (d) { return d.id === id; });
         if (existing) { json(res, 400, { ok: false, error: 'يوجد بوت بنفس الاسم (' + id + ') — احذفه أولاً أو حدّثه' }); return; }
-        if (extraBotDefs.length >= 12) { json(res, 400, { ok: false, error: 'الحد الأقصى 12 بوتاً إضافياً في نفس الموقع' }); return; }
+        if (extraBotDefs.length >= 50) { json(res, 400, { ok: false, error: 'الحد الأقصى 50 بوتاً إضافياً في نفس الموقع' }); return; }
         const def = { id: id, name: name, token: token, roomId: roomId, autoStart: body.autoStart !== false };
         extraBotDefs.push(def);
         saveExtraBotDefs();
@@ -1386,7 +1447,200 @@ const server = http.createServer(async function (req, res) {
   serveFile(res, filePath);
 });
 
-loadExtraBotDefs();
+/* ============ النسخ الاحتياطي السحابي التلقائي (حفظ دائم بلا أي خطوات إضافية) ============ */
+function cloudApi(method, apiPath, body) {
+  return new Promise(function (resolve, reject) {
+    const payload = body !== undefined ? JSON.stringify(body) : null;
+    const base = String(process.env.HR_CLOUD_API_BASE || 'https://api.render.com/v1').replace(/\/+$/, '');
+    const u = new URL(base + apiPath);
+    const lib = u.protocol === 'http:' ? http : https;
+    const req = lib.request({
+      hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: method,
+      headers: Object.assign({ 'Authorization': 'Bearer ' + CLOUD_KEY, 'Accept': 'application/json' },
+        payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {})
+    }, function (res) {
+      let b = '';
+      res.setEncoding('utf8');
+      res.on('data', function (d) { b += d; });
+      res.on('end', function () {
+        let j = null; try { j = b ? JSON.parse(b) : null; } catch (e) {}
+        resolve({ status: res.statusCode, json: j, body: b });
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(20000, function () { try { req.destroy(new Error('timeout')); } catch (e) {} });
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function cloudCollectFiles() {
+  const files = {};
+  try {
+    // ترتيب أبجدي ثابت حتى لا تختلف البصمة بين تشغيل وآخر (نفس الملفات = نفس البصمة)
+    const names = fs.readdirSync(ACCOUNTS_DIR).filter(function (name) { return /^[A-Za-z0-9_.-]+\.json$/.test(name); }).sort();
+    names.forEach(function (name) {
+      const raw = fs.readFileSync(path.join(ACCOUNTS_DIR, name), 'utf8');
+      if (!raw || raw.length > 4000000) return;
+      let min = raw;
+      try { min = JSON.stringify(JSON.parse(raw)); } catch (e) { return; }
+      files['accounts/' + name] = min;
+    });
+  } catch (e) {}
+  return files;
+}
+
+function cloudHash(files) {
+  const canon = {};
+  Object.keys(files || {}).sort().forEach(function (k) { canon[k] = files[k]; });
+  return crypto.createHash('sha256').update(JSON.stringify(canon)).digest('hex');
+}
+
+function cloudSchedule(delay) {
+  if (!CLOUD_ENABLED || !cloudReady) return;
+  cloudDirty = true;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(function () { cloudFlush(false); }, typeof delay === 'number' ? delay : 1200);
+  if (cloudTimer.unref) cloudTimer.unref();
+}
+
+async function cloudFlush(force) {
+  if (!CLOUD_ENABLED || !cloudReady || cloudSaving) return;
+  cloudSaving = true;
+  let again = false;
+  try {
+    const files = cloudCollectFiles();
+    const h = cloudHash(files);
+    if (!force && h === cloudLastHash) { cloudDirty = false; cloudError = null; return; }
+    cloudDirty = false;
+    const state = { v: 1, updatedAt: Date.now(), files: files };
+    const packed = 'HRS1:' + zlib.gzipSync(Buffer.from(JSON.stringify(state), 'utf8')).toString('base64');
+    const r = await cloudApi('PUT', '/services/' + encodeURIComponent(CLOUD_SERVICE) + '/env-vars/' + encodeURIComponent(CLOUD_VAR), { value: packed });
+    if (r.status !== 200 && r.status !== 201) {
+      const msg = (r.json && (r.json.message || r.json.error)) || ('HTTP ' + r.status);
+      throw new Error(String(msg).slice(0, 200));
+    }
+    cloudLastHash = h;
+    cloudLastSyncAt = state.updatedAt;
+    cloudFilesCount = Object.keys(files).length;
+    cloudError = null;
+    console.log('[CloudBackup] ☁️ حُفظت نسخة سحابية تلقائية (' + cloudFilesCount + ' ملفات · ' + packed.length + ' حرف)');
+  } catch (e) {
+    cloudError = e.message;
+    console.log('[CloudBackup] ⚠️ تعذّر الحفظ السحابي: ' + e.message);
+    again = true;
+  } finally {
+    cloudSaving = false;
+    if (cloudDirty || again) {
+      clearTimeout(cloudTimer);
+      cloudTimer = setTimeout(function () { cloudFlush(false); }, again ? 5000 : 1500);
+      if (cloudTimer.unref) cloudTimer.unref();
+    }
+  }
+}
+
+function cloudDecode(value) {
+  const str = String(value || '').trim();
+  if (!str) return null;
+  let json = '';
+  if (str.indexOf('HRS1:') === 0) json = zlib.gunzipSync(Buffer.from(str.slice(5), 'base64')).toString('utf8');
+  else json = str;
+  return JSON.parse(json);
+}
+
+function cloudApply(state) {
+  let n = 0;
+  if (!state || typeof state !== 'object' || !state.files || typeof state.files !== 'object') return 0;
+  try { fs.mkdirSync(ACCOUNTS_DIR, { recursive: true }); } catch (e) {}
+  // ملفات الحسابات: تُستعاد فقط إذا لم تكن موجودة محلياً (القرص الجديد) — لا نستبدل ملفاً محلياً أحدث
+  Object.keys(state.files).forEach(function (rel) {
+    if (!/^accounts\/[A-Za-z0-9_.-]+\.json$/.test(rel)) return;
+    const name = path.basename(rel);
+    if (name === '_users.json' || name === 'bots.json') return;
+    const target = path.join(ACCOUNTS_DIR, name);
+    if (fs.existsSync(target)) return;
+    try {
+      const raw = String(state.files[rel] || '');
+      if (!raw || raw.length > 4000000) return;
+      JSON.parse(raw);
+      fs.writeFileSync(target, raw, 'utf8');
+      n++;
+    } catch (e) {}
+  });
+  // المستخدمون (حسابات معتمدة + طلبات انتظار) — النسخة السحابية هي المرجع (حتى لا تتغيّر البصمة كل إقلاع)
+  try {
+    const uraw = state.files['accounts/_users.json'];
+    if (uraw) {
+      const ud = JSON.parse(String(uraw));
+      if (ud && ud.users && typeof ud.users === 'object') {
+        const local = usersDb || {};
+        // نبدأ من السحابة ونضيف أي مستخدم/طلب محلي غير موجود فيها
+        const mergedUsers = Object.assign({}, local.users || {}, ud.users);
+        const mergedPending = Array.isArray(ud.pending) ? ud.pending.slice() : [];
+        (Array.isArray(local.pending) ? local.pending : []).forEach(function (p) {
+          if (p && p.username && !mergedUsers[p.username] && !mergedPending.some(function (x) { return x.username === p.username; })) mergedPending.push(p);
+        });
+        if (local.owner && !ud.owner) ud.owner = local.owner;
+        if (!ud.owner) ud.owner = local.owner;
+        usersDb = { owner: ud.owner, users: mergedUsers, pending: mergedPending };
+        fs.writeFileSync(USERS_PATH, JSON.stringify(usersDb, null, 2), 'utf8');
+        n++;
+      }
+    }
+  } catch (e) {}
+  // تعريفات البوتات الإضافية (لا تُستبدل إن كان الملف المحلي موجوداً)
+  try {
+    const braw = state.files['accounts/bots.json'];
+    if (braw && !fs.existsSync(BOTS_FILE)) {
+      const arr = JSON.parse(String(braw));
+      if (Array.isArray(arr) && arr.length) { fs.writeFileSync(BOTS_FILE, JSON.stringify(arr, null, 2), 'utf8'); n++; }
+    }
+  } catch (e) {}
+  return n;
+}
+
+async function bootCloudBackup() {
+  if (!CLOUD_ENABLED) return;
+  console.log('[CloudBackup] النسخ الاحتياطي السحابي مفعّل — كل تعديل من اللوحة يُحفظ تلقائياً');
+  const apiPath = '/services/' + encodeURIComponent(CLOUD_SERVICE) + '/env-vars/' + encodeURIComponent(CLOUD_VAR);
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    try {
+      const r = await cloudApi('GET', apiPath);
+      if (r.status === 200 && r.json && r.json.value) {
+        const state = cloudDecode(r.json.value);
+        const n = cloudApply(state);
+        cloudLastHash = cloudHash(state.files || {});
+        cloudLastSyncAt = state.updatedAt || null;
+        cloudFilesCount = Object.keys(state.files || {}).length;
+        cloudError = null;
+        cloudReady = true;
+        console.log('[CloudBackup] ✅ استُرجعت الإعدادات تلقائياً (' + n + ' ملف · آخر حفظ: ' + (state.updatedAt ? new Date(state.updatedAt).toLocaleTimeString('ar') : '—') + ')');
+        cloudSchedule(3000);
+        return;
+      }
+      if (r.status === 404) {
+        cloudReady = true;
+        cloudLastHash = '';
+        cloudError = null;
+        console.log('[CloudBackup] لا توجد نسخة سحابية بعد — تُنشأ أول نسخة تلقائياً الآن');
+        cloudSchedule(800);
+        return;
+      }
+      if (r.status === 401 || r.status === 403) {
+        cloudError = 'HTTP ' + r.status;
+        console.log('[CloudBackup] ⚠️ مفتاح Render API غير مصرّح له (HTTP ' + r.status + ') — النسخ السحابي متوقف');
+        return;
+      }
+      cloudError = 'HTTP ' + r.status;
+      console.log('[CloudBackup] ⚠️ قراءة النسخة السحابية فشلت (HTTP ' + r.status + ') — محاولة ' + attempt + '/6');
+    } catch (e) {
+      cloudError = e.message;
+      console.log('[CloudBackup] ⚠️ قراءة النسخة السحابية فشلت: ' + e.message + ' — محاولة ' + attempt + '/6');
+    }
+    await new Promise(function (res) { const t = setTimeout(res, 1500 * attempt); if (t.unref) t.unref(); });
+  }
+  console.log('[CloudBackup] ⚠️ تعذّر الاتصال بخدمة النسخ السحابي — سيعمل الموقع لكن بدون حفظ دائم حتى إعادة التشغيل القادمة');
+}
 
 /* ============ إيقاظ ذاتي على Render: يمنع نوم الخدمة المجانية بعد 15 دقيقة خمول ============ */
 function startSelfKeepAlive() {
@@ -1415,18 +1669,26 @@ function startSelfKeepAlive() {
   console.log('[KeepAlive] إيقاظ ذاتي مفعّل كل ' + Math.round(everyMs / 60000) + ' دقيقة → ' + target);
 }
 
-server.listen(PORT, '0.0.0.0', function () {
-  console.log('\n=====================================================');
-  console.log('  Highrise Bot Builder — لوحة التحكم جاهزة');
-  console.log('  محلياً: http://localhost:' + PORT);
-  console.log('  حساب المالك: ' + DEFAULT_USER);
-  console.log('=====================================================\n');
-  if (autoTunnel) startTunnel();
-  startSelfKeepAlive();
-  const shouldAutoStart = process.env.AUTO_START_BOT === 'true' ||
-    (process.env.AUTO_START_BOT !== 'false' && process.env.RENDER === 'true');
-  if (shouldAutoStart) {
-    manualStopped = false;
-    startBot(DEFAULT_USER);
-  }
-});
+function startHttpServer() {
+  loadExtraBotDefs();
+  server.listen(PORT, '0.0.0.0', function () {
+    console.log('\n=====================================================');
+    console.log('  Highrise Bot Builder — لوحة التحكم جاهزة');
+    console.log('  محلياً: http://localhost:' + PORT);
+    console.log('  حساب المالك: ' + DEFAULT_USER);
+    console.log('=====================================================\n');
+    if (autoTunnel) startTunnel();
+    startSelfKeepAlive();
+    const shouldAutoStart = process.env.AUTO_START_BOT === 'true' ||
+      (process.env.AUTO_START_BOT !== 'false' && process.env.RENDER === 'true');
+    if (shouldAutoStart) {
+      manualStopped = false;
+      startBot(DEFAULT_USER);
+    }
+  });
+}
+
+// أولاً: استرجاع النسخة السحابية (إن وُجدت) ثم تشغيل الخادم والبوتات — كل شيء تلقائي
+bootCloudBackup().catch(function (e) {
+  console.error('[CloudBackup] خطأ في بدء النسخ السحابي:', e && e.message);
+}).then(startHttpServer);

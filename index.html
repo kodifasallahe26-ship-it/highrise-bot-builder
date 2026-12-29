@@ -239,7 +239,7 @@
           <h2>🎯 إضافة رقصة باسمك الخاص (تتكرر بلا توقف)</h2>
           <span class="badge badge-green">مجانية 100% · مكررة دائماً</span>
         </div>
-        <p class="section-desc">اكتب اسماً أو كلمة واحدة تكتبها في الروم <strong>وحدها</strong> (مثل <code>كيكي</code> أو <code>نوم سعيد</code> بدون مسافات)، واختر الرقصة التي تؤديها. ستتكرر الرقصة باستمرار ولا تتوقف إلا عند كتابة <code>توقف</code> — وليس 5 أو 10 ثوانٍ ثم تتوقف.</p>
+        <p class="section-desc">اكتب اسماً أو كلمة واحدة تكتبها في الروم <strong>وحدها</strong> (مثل <code>جوست</code>) ثم <strong>رقم الرقصة</strong> من تبويب الرقصات (مثل 12) — يُحفظ تلقائياً ويعمل بعد أي نشر. ستتكرر الرقصة باستمرار ولا تتوقف إلا عند كتابة <code>توقف</code>.</p>
         <div class="form-grid-3">
           <div class="form-row">
             <label>الاسم / الكلمة في الروم *</label>
@@ -248,7 +248,7 @@
           </div>
           <div class="form-row">
             <label>اكتب رقم الرقصة *</label>
-            <input type="number" id="namedDanceBaseNumber" min="1" max="428" step="1" inputmode="numeric" placeholder="مثال: 12 (من 1 إلى 428)" />
+            <input type="number" id="namedDanceBaseNumber" min="1" max="417" step="1" inputmode="numeric" placeholder="مثال: 12 (من 1 إلى 417)" />
             <small class="field-help" id="namedDanceBaseHint">اكتب رقم الرقصة التي ستؤديها هذه الكلمة — نفس أرقام تبويب «الرقصات». مثال: تكتب «جوست» ورقم 12، وعندها «جوست» وحدها في الروم تؤدي الرقصة رقم 12 وتتكرر حتى «توقف».</small>
           </div>
           <div class="form-row">
@@ -651,7 +651,7 @@
     <section class="tab-panel owner-only" id="tab-multibot" hidden>
       <div class="card">
         <div class="card-head"><h2>🤖 إضافة بوتات متعددة تعمل معاً في نفس الموقع</h2><span class="badge badge-green">للمالك فقط</span></div>
-        <p class="section-desc">أضف أي عدد من البوتات (حتى 12 بوتاً إضافياً) بتوكن/Room ID خاص بكل بوت، وكلها تعمل في وقت واحد وتستخدم نفس الأوامر والرقصات التي تضبطها في اللوحة. <strong>أنت وحدك المالك</strong> الذي يرى هذا التبويب ويتحكم بكل البوتات.</p>
+        <p class="section-desc">أضف أي عدد من البوتات (حتى 50 بوتاً إضافياً) بتوكن/Room ID خاص بكل بوت، وكلها تعمل في وقت واحد وتستخدم نفس الأوامر والرقصات التي تضبطها في اللوحة. <strong>أنت وحدك المالك</strong> الذي يرى هذا التبويب ويتحكم بكل البوتات. ✅ <strong>كل بوت تضيفه يُحفظ تلقائياً ويشتغل لحاله بعد أي نشر أو إعادة تشغيل — بلا أي خطوات إضافية.</strong></p>
         <div class="form-grid-3">
           <div class="form-row"><label>اسم البوت *</label><input type="text" id="newBotName" placeholder="مثال: بوت الغرفة 2" /></div>
           <div class="form-row"><label>API Token *</label><input type="password" id="newBotToken" placeholder="Highrise Bot API Token" autocomplete="off" /></div>
@@ -661,7 +661,7 @@
           <button class="btn btn-primary" id="btnAddBot">➕ إضافة وتشغيل البوت فوراً</button>
           <button class="btn btn-soft" id="btnRefreshBots">🔄 تحديث الحالة</button>
         </div>
-        <div class="hint-box">للاستمرار الدائم بعد إعادة نشر Render: ضع قائمة البوتات في متغير البيئة <code>HIGHRISE_BOTS</code> بصيغة JSON (تُعرض جاهزة في زر «نسخ إعدادات Render» أدناه). التوكنات لا تُرفع إلى GitHub أبداً.</div>
+        <div class="hint-box">☁️ الحفظ التلقائي: البوتات التي تضيفها والرقصات المسماة وإعداداتك تُحفظ تلقائياً في مساحة Render خاصة بحسابك (متغير <code>HR_CLOUD_STATE</code>) وتُسترجَع وحدها عند أي نشر أو إعادة تشغيل. زر «نسخ إعدادات Render» اختياري فقط إن أردت نقلها يدوياً. التوكنات لا تُرفع إلى GitHub أبداً.</div>
       </div>
       <div class="card" style="margin-top:16px">
         <div class="card-head"><h2>📋 البوتات الحالية</h2><button class="btn btn-soft btn-sm" id="btnCopyBotEnv">📋 نسخ إعدادات Render</button></div>

@@ -772,7 +772,7 @@
       if (nums.length) baseInput.max = String(Math.max.apply(null, nums));
       const hint = $('#namedDanceBaseHint');
       if (hint) {
-        const maxNum = nums.length ? Math.max.apply(null, nums) : 428;
+        const maxNum = nums.length ? Math.max.apply(null, nums) : 417;
         hint.textContent = 'اكتب رقم الرقصة التي ستؤديها هذه الكلمة (من 1 إلى ' + maxNum + ') — نفس أرقام تبويب «الرقصات». مثال: تكتب «جوست» ورقم 12، وعندها «جوست» وحدها في الروم تؤدي الرقصة رقم 12 وتتكرر حتى «توقف».';
       }
     }

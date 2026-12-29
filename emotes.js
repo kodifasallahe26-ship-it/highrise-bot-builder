@@ -1968,12 +1968,6 @@ globalThis.HIGHRISE_EMOTES = [
         "auth": "unknown"
     },
     {
-        "id": "dance-mine",
-        "name": "Mine Dance",
-        "duration": 11,
-        "auth": "unknown"
-    },
-    {
         "id": "dance-popularvibe",
         "name": "Popular Vibe",
         "duration": 11,
@@ -2130,12 +2124,6 @@ globalThis.HIGHRISE_EMOTES = [
         "auth": "unknown"
     },
     {
-        "id": "idle-loop-tired",
-        "name": "Tired",
-        "duration": 22,
-        "auth": "public"
-    },
-    {
         "id": "dance-running-man",
         "name": "runningman",
         "duration": 9.5,
@@ -2226,12 +2214,6 @@ globalThis.HIGHRISE_EMOTES = [
         "auth": "unknown"
     },
     {
-        "id": "emote-faint",
-        "name": "Faint",
-        "duration": 6,
-        "auth": "unknown"
-    },
-    {
         "id": "dance-argentine",
         "name": "Argentine",
         "duration": 10,
@@ -2304,12 +2286,6 @@ globalThis.HIGHRISE_EMOTES = [
         "auth": "unknown"
     },
     {
-        "id": "dance-hip-hop",
-        "name": "Hip Hop",
-        "duration": 10,
-        "auth": "unknown"
-    },
-    {
         "id": "dance-jazz",
         "name": "Jazz",
         "duration": 10,
@@ -2336,12 +2312,6 @@ globalThis.HIGHRISE_EMOTES = [
     {
         "id": "dance-modern",
         "name": "Modern Dance",
-        "duration": 10,
-        "auth": "unknown"
-    },
-    {
-        "id": "dance-moonwalk",
-        "name": "Moonwalk",
         "duration": 10,
         "auth": "unknown"
     },
@@ -2430,12 +2400,6 @@ globalThis.HIGHRISE_EMOTES = [
         "auth": "unknown"
     },
     {
-        "id": "emote-clap",
-        "name": "Clap",
-        "duration": 6,
-        "auth": "unknown"
-    },
-    {
         "id": "emote-curtsy2",
         "name": "Curtsy 2",
         "duration": 6,
@@ -2490,12 +2454,6 @@ globalThis.HIGHRISE_EMOTES = [
         "auth": "unknown"
     },
     {
-        "id": "emote-mindblown",
-        "name": "Mind Blown",
-        "duration": 6,
-        "auth": "unknown"
-    },
-    {
         "id": "emote-nod",
         "name": "Nod",
         "duration": 6,
@@ -2508,32 +2466,14 @@ globalThis.HIGHRISE_EMOTES = [
         "auth": "unknown"
     },
     {
-        "id": "emote-point",
-        "name": "Point",
-        "duration": 6,
-        "auth": "unknown"
-    },
-    {
         "id": "emote-shake",
         "name": "Shake",
         "duration": 6,
         "auth": "unknown"
     },
     {
-        "id": "emote-shrug",
-        "name": "Shrug",
-        "duration": 6,
-        "auth": "unknown"
-    },
-    {
         "id": "emote-sing",
         "name": "Sing",
-        "duration": 6,
-        "auth": "unknown"
-    },
-    {
-        "id": "emote-sleepy",
-        "name": "Sleepy",
         "duration": 6,
         "auth": "unknown"
     },
@@ -2559,12 +2499,6 @@ globalThis.HIGHRISE_EMOTES = [
         "id": "idle_relaxed",
         "name": "Idle Relaxed",
         "duration": 7,
-        "auth": "unknown"
-    },
-    {
-        "id": "Idle_zombie",
-        "name": "Idle Zombie",
-        "duration": 20,
         "auth": "unknown"
     }
 ];

@@ -108,7 +108,7 @@
     const t = String(text || '');
     const list = Array.isArray(emoteList) && emoteList.length ? emoteList : [];
     const free = freeEmoteList();
-    // 1) معرّف مباشر (dance-xxx أو emote-xxx) — يُقبل إن كان في كتالوج الرقصات الكامل (428)
+    // 1) معرّف مباشر (dance-xxx أو emote-xxx) — يُقبل إن كان في كتالوج الرقصات الكامل (417)
     const mId = t.match(/\b(?:dance|emote|idle|sit|emoji)-[A-Za-z0-9_-]{2,}\b/);
     if (mId) {
       if (list.length) { const hit = list.find(function (e) { return e.id === mId[0]; }); if (hit) return hit.id; }

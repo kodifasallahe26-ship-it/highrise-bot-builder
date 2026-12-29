@@ -357,7 +357,7 @@
           if (free && Array.isArray(free.FREE_EMOTES)) free.FREE_EMOTES.forEach(function (e) { if (e && e.id && e.duration) map[e.id] = Number(e.duration); });
         }
       } catch (e) {}
-      // مدد إضافية من الكتالوج الموحّد (428 رقصة) المرفق بالإعدادات
+      // مدد إضافية من الكتالوج الموحّد (417 رقصة) المرفق بالإعدادات
       try {
         if (cfg && cfg.emoteDurations && typeof cfg.emoteDurations === 'object') {
           Object.keys(cfg.emoteDurations).forEach(function (id) { const v = Number(cfg.emoteDurations[id]); if (v > 0) map[id] = v; });
