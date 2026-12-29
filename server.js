@@ -217,6 +217,12 @@ function sanitizeFreeConfig(cfg) {
     if (cfg.settings._danceLayoutV3 !== true) { cfg.settings._danceLayoutV3 = true; changed = true; }
     if (cfg.settings._danceLayoutV2 !== true) { cfg.settings._danceLayoutV2 = true; changed = true; }
     if (!cfg.settings.danceListWords) { cfg.settings.danceListWords = DEFAULT_CONFIG.settings.danceListWords; changed = true; }
+    if (!Array.isArray(cfg.settings.managers)) { cfg.settings.managers = []; changed = true; }
+    if (!cfg.settings.managerPerms || typeof cfg.settings.managerPerms !== 'object') { cfg.settings.managerPerms = { all: true, perms: [] }; changed = true; }
+    if (!cfg.settings.actionCommands || typeof cfg.settings.actionCommands !== 'object') { cfg.settings.actionCommands = {}; changed = true; }
+    Object.keys(DEFAULT_CONFIG.settings.actionCommands || {}).forEach(function (ak) {
+      if (!cfg.settings.actionCommands[ak]) { cfg.settings.actionCommands[ak] = JSON.parse(JSON.stringify(DEFAULT_CONFIG.settings.actionCommands[ak])); changed = true; }
+    });
   }
   if (dedupeBaseDances(cfg)) changed = true;
   return changed;
@@ -333,31 +339,89 @@ function wordArr(v) {
   return String(v || '').split(/[،,؛;\n|\/]+/).map(function (x) { return x.trim(); }).filter(Boolean);
 }
 
+/* ===== نظام الرتب المتعدد (نفس منطق bot-runtime.js): owner / manager / moderator / vip / public ===== */
+function normalizeRolesInput(roles) {
+  const out = [];
+  const list = Array.isArray(roles) ? roles : (typeof roles === 'string' ? roles.split(/[،,\s+]+/) : []);
+  list.forEach(function (r) {
+    const s = String(r == null ? '' : r).trim().toLowerCase();
+    let id = '';
+    if (s === 'owner' || s === 'المالك') id = 'owner';
+    else if (s === 'manager' || s === 'اداري' || s === 'الإداري') id = 'manager';
+    else if (s === 'moderator' || s === 'admin' || s === 'مشرف' || s === 'المشرفين' || s === 'مشرفين') id = 'moderator';
+    else if (s === 'vip' || s === 'مميز') id = 'vip';
+    else if (s === 'public' || s === 'عام' || s === 'عامة' || s === 'everyone' || s === 'all') id = 'public';
+    if (id && out.indexOf(id) === -1) out.push(id);
+  });
+  if (out.indexOf('public') !== -1) return ['public'];
+  return out;
+}
+const ROLES_LABELS_SRV = { owner: 'المالك', manager: 'اداري', moderator: 'المشرفين', vip: 'VIP', public: 'العامين' };
+function accessFromRolesServer(roles) {
+  const r = normalizeRolesInput(roles);
+  if (!r.length || r.indexOf('public') !== -1) return 'public';
+  if (r.length === 1) {
+    if (r[0] === 'owner') return 'owner';
+    if (r[0] === 'vip') return 'vip';
+    if (r[0] === 'moderator') return 'admin';
+  }
+  return 'vip';
+}
+function rolesOfItem(x) {
+  if (!x) return ['public'];
+  const ex = normalizeRolesInput(x.roles);
+  if (ex.length) return ex;
+  return normalizeRolesInput([x.access || 'public']);
+}
+
 function catalogOf(cfg) {
   const st = cfg.settings || {}, mv = cfg.movement || {}, bt = cfg.bot || {};
+  const ac = st.actionCommands || {};
   const list = [];
-  list.push({ kind: 'system', id: 'stopWords', category: 'أساسية', name: 'إيقاف الرقصة', words: st.stopWords || '', access: 'public', enabled: true, description: 'توقف / 0 / stop / اوقف — يوقف أي رقصة فوراً', settingsKey: 'stopWords' });
-  list.push({ kind: 'system', id: 'helpWords', category: 'أساسية', name: 'قائمة الأوامر', words: st.helpWords || '', access: 'public', enabled: true, description: 'اوامر / مساعدة / help — يرسل الأوامر حسب رتبة اللاعب', settingsKey: 'helpWords' });
-  list.push({ kind: 'system', id: 'danceListWords', category: 'أساسية', name: 'قائمة الرقصات', words: st.danceListWords || '', access: 'public', enabled: true, description: 'قائمة الرقصات / الرقصات / dances — يعرض كل الرقصات بأرقامها في الخاص', settingsKey: 'danceListWords' });
-  list.push({ kind: 'system', id: 'upWords', category: 'حركة', name: 'تحريك لأعلى', words: mv.upWords || '', access: mv.access || 'public', enabled: mv.enabled !== false, description: 'يرفع اللاعب خطوة لأعلى', settingsKey: 'movement.upWords' });
-  list.push({ kind: 'system', id: 'action_fetch', category: 'أوامر خاصة', name: 'جلب لاعب', words: (st.actionCommands && st.actionCommands.fetch && st.actionCommands.fetch.words) || 'جلب، اجلب، جيب', access: (st.actionCommands && st.actionCommands.fetch && st.actionCommands.fetch.access) || 'public', enabled: !(st.actionCommands && st.actionCommands.fetch && st.actionCommands.fetch.enabled === false), description: 'جلب <الاسم> — يجلب الشخص المذكور بجانبك (للإرجاع اكتب: ارجاع)', settingsKey: 'settings.actionCommands.fetch' });
-  list.push({ kind: 'system', id: 'action_return', category: 'أوامر خاصة', name: 'إرجاع لاعب', words: (st.actionCommands && st.actionCommands.return && st.actionCommands.return.words) || 'ارجاع، ارجع، رجع', access: (st.actionCommands && st.actionCommands.return && st.actionCommands.return.access) || 'public', enabled: !(st.actionCommands && st.actionCommands.return && st.actionCommands.return.enabled === false), description: 'ارجاع أو ارجاع <الاسم> — يرجع اللاعب إلى موقعه الأصلي قبل الجلب', settingsKey: 'settings.actionCommands.return' });
-  list.push({ kind: 'system', id: 'action_hit', category: 'أوامر خاصة', name: 'ضرب لاعب', words: (st.actionCommands && st.actionCommands.hit && st.actionCommands.hit.words) || 'ضرب، اضرب، صفعة', access: (st.actionCommands && st.actionCommands.hit && st.actionCommands.hit.access) || 'public', enabled: !(st.actionCommands && st.actionCommands.hit && st.actionCommands.hit.enabled === false), description: 'ضرب <الاسم> — أنت تسوي رقصة الضرب واللاعب المذكور تسوي رقصة السقوط', settingsKey: 'settings.actionCommands.hit' });
-  list.push({ kind: 'system', id: 'downWords', category: 'حركة', name: 'تحريك لأسفل', words: mv.downWords || '', access: mv.access || 'public', enabled: mv.enabled !== false, description: 'ينزل اللاعب خطوة لأسفل', settingsKey: 'movement.downWords' });
-  list.push({ kind: 'system', id: 'danceAliases', category: 'رقصات', name: 'بادئات الرقص', words: st.danceAliases || '', access: 'public', enabled: true, description: 'رقصة / رقص / dance', settingsKey: 'danceAliases' });
-  list.push({ kind: 'system', id: 'teleportAliases', category: 'انتقال', name: 'بادئات الانتقال', words: st.teleportAliases || '', access: 'public', enabled: true, description: 'روح / انتقل / اذهب / tp / go', settingsKey: 'teleportAliases' });
-  list.push({ kind: 'system', id: 'welcomeMessage', category: 'ترحيب', name: 'رسالة الترحيب بالداخل', words: bt.welcomeMessage || '', access: 'public', enabled: st.welcomeOnJoin !== false, description: 'تُرسل في شات الروم عند دخول أي لاعب، مع {name} لاسمه', settingsKey: 'bot.welcomeMessage' });
+  const ROLES_LABEL = { owner: 'المالك', manager: 'اداري', moderator: 'المشرفين', vip: 'VIP', public: 'العامين' };
+  function rolesText(roles) {
+    const r = normalizeRolesInput(roles);
+    return r.map(function (x) { return ROLES_LABEL[x] || x; }).join(' + ');
+  }
+  function pushAction(key, fallbackWords, description) {
+    const a = ac[key] || {};
+    const roles = rolesOfItem({ roles: a.roles, access: a.access || 'public' });
+    list.push({
+      kind: 'system', id: 'action_' + key, category: 'أوامر خاصة', name: ACTION_LABELS[key] || key,
+      words: a.words != null && String(a.words).trim() ? a.words : fallbackWords,
+      access: a.access || 'public', roles: roles, rolesLabel: rolesText(roles),
+      enabled: a.enabled !== false, description: description + ' — لمن: ' + rolesText(roles),
+      settingsKey: 'settings.actionCommands.' + key
+    });
+  }
+  list.push({ kind: 'system', id: 'stopWords', category: 'أساسية', name: 'إيقاف الرقصة', words: st.stopWords || '', access: 'public', roles: ['public'], enabled: true, description: 'توقف / 0 / stop / اوقف — يوقف أي رقصة فوراً (للجميع دائماً)', settingsKey: 'stopWords' });
+  list.push({ kind: 'system', id: 'helpWords', category: 'أساسية', name: 'قائمة الأوامر', words: st.helpWords || '', access: 'public', roles: ['public'], enabled: true, description: 'اوامر / مساعدة / help — يرسل الأوامر حسب رتبة اللاعب', settingsKey: 'helpWords' });
+  list.push({ kind: 'system', id: 'danceListWords', category: 'أساسية', name: 'قائمة الرقصات', words: st.danceListWords || '', access: 'public', roles: ['public'], enabled: true, description: 'قائمة الرقصات / الرقصات / dances — يعرض كل الرقصات بأرقامها في الخاص', settingsKey: 'danceListWords' });
+  const mvRoles = rolesOfItem({ roles: mv.roles, access: mv.access || 'public' });
+  list.push({ kind: 'system', id: 'upWords', category: 'حركة', name: 'تحريك لأعلى', words: mv.upWords || '', access: mv.access || 'public', roles: mvRoles, rolesLabel: rolesText(mvRoles), enabled: mv.enabled !== false, description: 'يرفع اللاعب خطوة لأعلى', settingsKey: 'movement.upWords' });
+  pushAction('fetch', 'جلب، اجلب، جيب', 'جلب <الاسم> — ينقل الشخص إلى مكانك بالضبط (نفس الإحداثيات والاتجاه)');
+  pushAction('return', 'ارجاع، ارجع، رجع', 'ارجاع أو ارجاع <الاسم> — يرجع اللاعب إلى موقعه الأصلي قبل الجلب');
+  pushAction('hit', 'ضرب، اضرب، صفعة', 'ضرب <الاسم> — أنت تسوي رقصة الضرب واللاعب المذكور تسوي رقصة السقوط');
+  pushAction('take', 'خذ، خذوا، ودي، اودي، نقل، انقل، take, move', 'خذ <اسم1> إلى <اسم2> — ينقل الأول إلى مكان الثاني بالضبط');
+  list.push({ kind: 'system', id: 'downWords', category: 'حركة', name: 'تحريك لأسفل', words: mv.downWords || '', access: mv.access || 'public', roles: mvRoles, rolesLabel: rolesText(mvRoles), enabled: mv.enabled !== false, description: 'ينزل اللاعب خطوة لأسفل', settingsKey: 'movement.downWords' });
+  list.push({ kind: 'system', id: 'danceAliases', category: 'رقصات', name: 'بادئات الرقص', words: st.danceAliases || '', access: 'public', roles: ['public'], enabled: true, description: 'رقصة / رقص / dance', settingsKey: 'danceAliases' });
+  list.push({ kind: 'system', id: 'teleportAliases', category: 'انتقال', name: 'بادئات الانتقال', words: st.teleportAliases || '', access: 'public', roles: ['public'], enabled: true, description: 'روح / انتقل / اذهب / tp / go', settingsKey: 'teleportAliases' });
+  list.push({ kind: 'system', id: 'welcomeMessage', category: 'ترحيب', name: 'رسالة الترحيب بالداخل', words: bt.welcomeMessage || '', access: 'public', roles: ['public'], enabled: st.welcomeOnJoin !== false, description: 'تُرسل في شات الروم عند دخول أي لاعب، مع {name} لاسمه', settingsKey: 'bot.welcomeMessage' });
   (cfg.dances || []).forEach(function (d, i) {
-    list.push({ kind: 'dance', id: d.id || ('d' + (i + 1)), category: 'رقصة', name: d.name || d.emoteId || 'رقصة', words: d.words || '', emoteId: d.emoteId || '', access: d.access || 'public', enabled: d.enabled !== false, description: 'إيموت: ' + (d.emoteId || '') + (d.access === 'vip' ? ' (VIP)' : '') });
+    const roles = rolesOfItem(d);
+    list.push({ kind: 'dance', id: d.id || ('d' + (i + 1)), category: 'رقصة', name: d.name || d.emoteId || 'رقصة', words: d.words || '', emoteId: d.emoteId || '', access: d.access || 'public', roles: roles, rolesLabel: rolesText(roles), enabled: d.enabled !== false, description: 'إيموت: ' + (d.emoteId || '') + ' — لمن: ' + rolesText(roles) });
   });
   (cfg.destinations || []).forEach(function (d, i) {
-    list.push({ kind: 'destination', id: d.id || ('t' + (i + 1)), category: 'انتقال', name: d.name || 'وجهة', words: d.words || '', coords: [d.x, d.y, d.z], access: d.access || 'public', enabled: d.enabled !== false, description: 'إحداثيات (' + [d.x, d.y, d.z].join(', ') + ')' });
+    const roles = rolesOfItem(d);
+    list.push({ kind: 'destination', id: d.id || ('t' + (i + 1)), category: 'انتقال', name: d.name || 'وجهة', words: d.words || '', coords: [d.x, d.y, d.z], access: d.access || 'public', roles: roles, rolesLabel: rolesText(roles), enabled: d.enabled !== false, description: 'إحداثيات (' + [d.x, d.y, d.z].join(', ') + ') — لمن: ' + rolesText(roles) });
   });
   (cfg.customCommands || []).forEach(function (c, i) {
-    list.push({ kind: 'custom', id: c.id || ('c' + (i + 1)), category: 'أمر إضافي', name: c.name || '', words: c.words || '', access: c.access || 'public', enabled: c.enabled !== false, description: 'أمر مخصص' });
+    const roles = rolesOfItem(c);
+    list.push({ kind: 'custom', id: c.id || ('c' + (i + 1)), category: 'أمر إضافي', name: c.name || '', words: c.words || '', access: c.access || 'public', roles: roles, rolesLabel: rolesText(roles), enabled: c.enabled !== false, description: 'أمر مخصص — لمن: ' + rolesText(roles) });
   });
   return list;
 }
+const ACTION_LABELS = { fetch: 'جلب لاعب', return: 'إرجاع لاعب', hit: 'ضرب لاعب', take: 'خذ (نقل لاعب إلى لاعب)' };
 
 function smartEnv() {
   return {
@@ -404,6 +468,9 @@ function runDoctor(user, problem) {
     if (!st.actionCommands.fetch) { st.actionCommands.fetch = { words: 'جلب، اجلب، جيب', access: 'public', enabled: true }; changed = true; }
     if (!st.actionCommands.return) { st.actionCommands.return = { words: 'ارجاع، ارجع، رجع', access: 'public', enabled: true }; changed = true; }
     if (!st.actionCommands.hit) { st.actionCommands.hit = { words: 'ضرب، اضرب، صفعة', access: 'public', enabled: true, actorEmoteId: 'emote-slap', victimEmoteId: 'emote-deathdrop' }; changed = true; }
+    if (!st.actionCommands.take) { st.actionCommands.take = { words: 'خذ، خذوا، ودي، اودي، نقل، انقل، take, move', access: 'public', enabled: true }; changed = true; }
+    if (!Array.isArray(st.managers)) { st.managers = []; changed = true; }
+    if (!st.managerPerms || typeof st.managerPerms !== 'object') { st.managerPerms = { all: true, perms: [] }; changed = true; }
     if (cfg.movement && cfg.movement.teleportEmote !== false) { cfg.movement.teleportEmote = false; changed = true; note('تعطيل رقصة 11.5 ثانية بعد الانتقال', 'الآن الانتقال لا يسبب أي رقصة إضافية'); }
     if (st.replyMode === 'off') { st.replyMode = 'smart'; changed = true; note('تفعيل ردود البوت'); }
   }
@@ -412,12 +479,12 @@ function runDoctor(user, problem) {
   if (wants(['جلب', 'اجلب', 'جيب', 'ارجاع', 'ارجع', 'ضرب', 'اضرب', 'صفعه', 'صفعة', 'اسم', 'لاعب'])) {
     const st = cfg.settings || {};
     if (!st.actionCommands) st.actionCommands = {};
-    ['fetch', 'return', 'hit'].forEach(function (k) {
+    ['fetch', 'return', 'hit', 'take'].forEach(function (k) {
       const def = (DEFAULT_CONFIG.settings.actionCommands || {})[k] || {};
       st.actionCommands[k] = Object.assign({ access: 'public', enabled: true }, st.actionCommands[k] || {});
       if (!st.actionCommands[k].words) { st.actionCommands[k].words = def.words || ''; changed = true; }
     });
-    info('أوامر الأسماء فعّالة: جلب <الاسم> · ارجاع أو ارجاع <الاسم> · ضرب <الاسم>');
+    info('أوامر الأسماء فعّالة: جلب <الاسم> (إلى مكانك بالضبط) · ارجاع · ضرب <الاسم> · خذ <اسم> إلى <اسم>');
   }
 
   // 2) الترحيب باللاعبين
@@ -430,7 +497,7 @@ function runDoctor(user, problem) {
     }
     if (st.farewellOnLeave === false) { st.farewellOnLeave = true; changed = true; note('تفعيل الوداع عند الخروج'); }
     const defSt = (DEFAULT_CONFIG && DEFAULT_CONFIG.settings) || {};
-    const msgKeys = ['welcomeOwner', 'welcomeRoomOwner', 'welcomeAdmin', 'welcomeVip', 'welcomePublic', 'farewellOwner', 'farewellRoomOwner', 'farewellAdmin', 'farewellVip', 'farewellPublic'];
+    const msgKeys = ['welcomeOwner', 'welcomeRoomOwner', 'welcomeAdmin', 'welcomeManager', 'welcomeVip', 'welcomePublic', 'farewellOwner', 'farewellRoomOwner', 'farewellAdmin', 'farewellManager', 'farewellVip', 'farewellPublic'];
     let filled = 0;
     msgKeys.forEach(function (k) { if (!st[k] || !String(st[k]).trim()) { st[k] = defSt[k] || ''; filled++; } });
     if (filled) { changed = true; note('استكمال رسائل الترحيب/الوداع لكل فئة (' + filled + ')'); }
@@ -642,11 +709,12 @@ function loadExtraBotDefs() {
     if (!d || typeof d !== 'object') return;
     const id = botSlug(d.id || d.name);
     if (!id || id === 'main') return;
-    const rec = map.get(id) || { id: id, name: String(d.name || id).slice(0, 40), token: '', roomId: '', autoStart: true };
+    const rec = map.get(id) || { id: id, name: String(d.name || id).slice(0, 40), token: '', roomId: '', autoStart: true, overrides: {} };
     if (d.name) rec.name = String(d.name).slice(0, 40);
     if (d.token) rec.token = String(d.token).trim();
     if (d.roomId) rec.roomId = String(d.roomId).trim();
     if (d.autoStart !== undefined) rec.autoStart = d.autoStart !== false;
+    if (d.overrides && typeof d.overrides === 'object' && !Array.isArray(d.overrides)) rec.overrides = clone(d.overrides);
     map.set(id, rec);
   });
   extraBotDefs = Array.from(map.values()).slice(0, 50);
@@ -656,22 +724,137 @@ function saveExtraBotDefs() {
   try { fs.mkdirSync(ACCOUNTS_DIR, { recursive: true }); fs.writeFileSync(BOTS_FILE, JSON.stringify(extraBotDefs, null, 2), 'utf8'); } catch (e) {}
   cloudSchedule();
 }
-function extraRuntimeOf(id) { return extraRuntimes.get(String(id)) || null; }
+
+/* ============ إعدادات مستقلة لكل بوت إضافي (فروقات عن إعدادات البوت الرئيسي) ============ */
+// نخزّن فقط ما غيّره المالك لهذا البوت تحديداً (بدل نسخة كاملة 417 رقصة لكل بوت)
+// حتى تبقى النسخة السحابية HR_CLOUD_STATE صغيرة وتُحفظ كل البوتات بسهولة، وأي تعديل على الرئيسي يرثه الباقون تلقائياً.
+function ownerBaseCfg() {
+  const base = config ? clone(config) : loadAccount(DEFAULT_USER);
+  base.bot = base.bot || {};
+  const envTok = String(process.env.HIGHRISE_TOKEN || '').trim();
+  const envRoom = String(process.env.HIGHRISE_ROOM || '').trim();
+  if (!String(base.bot.token || '').trim() && envTok) base.bot.token = envTok;
+  if (!String(base.bot.roomId || '').trim() && envRoom) base.bot.roomId = envRoom;
+  return base;
+}
+function diffPlain(baseObj, nextObj, skip) {
+  const out = {};
+  const b = baseObj && typeof baseObj === 'object' ? baseObj : {};
+  const n = nextObj && typeof nextObj === 'object' ? nextObj : {};
+  Object.keys(n).forEach(function (k) {
+    if (skip && skip.indexOf(k) !== -1) return;
+    const nv = n[k], bv = b[k];
+    if (nv && typeof nv === 'object' && !Array.isArray(nv) && bv && typeof bv === 'object' && !Array.isArray(bv)) {
+      const sub = diffPlain(bv, nv, null);
+      if (Object.keys(sub).length) out[k] = sub;
+    } else if (JSON.stringify(nv) !== JSON.stringify(bv)) {
+      out[k] = clone(nv);
+    }
+  });
+  return out;
+}
+function stableList(list, prefix) {
+  return (Array.isArray(list) ? list : []).map(function (item, i) {
+    const o = clone(item && typeof item === 'object' ? item : {});
+    if (!o.id) o.id = prefix + '_' + crypto.createHash('sha1').update(String(i) + '|' + JSON.stringify(item)).digest('hex').slice(0, 10);
+    return o;
+  });
+}
+function computeBotOverrides(base, next) {
+  const b = base || {}, n = next || {};
+  const ov = {};
+  const bBot = Object.assign({}, b.bot || {});
+  const nBot = Object.assign({}, n.bot || {});
+  delete bBot.token; delete bBot.roomId; delete bBot.ownerUsername;
+  delete nBot.token; delete nBot.roomId; delete nBot.ownerUsername;
+  const botDiff = diffPlain(bBot, nBot, ['__savedAt']);
+  if (Object.keys(botDiff).length) ov.bot = botDiff;
+  const sDiff = diffPlain(b.settings || {}, n.settings || {}, ['_danceLayoutV3', '__savedAt']);
+  if (Object.keys(sDiff).length) ov.settings = sDiff;
+  const mDiff = diffPlain(b.movement || {}, n.movement || {}, ['__savedAt']);
+  if (Object.keys(mDiff).length) ov.movement = mDiff;
+  [['dances', 'd_'], ['destinations', 't_'], ['customCommands', 'c_']].forEach(function (pair) {
+    const name = pair[0], prefix = pair[1];
+    const baseList = stableList(b[name], prefix);
+    const nextList = stableList(n[name], prefix);
+    const baseMap = new Map(); baseList.forEach(function (x) { baseMap.set(String(x.id), x); });
+    const nextIds = new Set(nextList.map(function (x) { return String(x.id); }));
+    const changed = [], removed = [];
+    nextList.forEach(function (x) {
+      const old = baseMap.get(String(x.id));
+      if (!old || JSON.stringify(old) !== JSON.stringify(x)) changed.push(x);
+    });
+    baseList.forEach(function (x) { if (!nextIds.has(String(x.id))) removed.push(String(x.id)); });
+    if (changed.length) ov[name] = changed;
+    if (removed.length) ov[name + 'Removed'] = removed;
+  });
+  return ov;
+}
+function applyBotOverrides(base, ov) {
+  const out = clone(base || {});
+  out.bot = Object.assign({}, out.bot || {});
+  out.settings = Object.assign({}, out.settings || {});
+  out.movement = Object.assign({}, out.movement || {});
+  ['dances', 'destinations', 'customCommands'].forEach(function (name) {
+    out[name] = Array.isArray(out[name]) ? out[name].slice() : [];
+  });
+  ov = ov && typeof ov === 'object' ? ov : {};
+  if (ov.bot && typeof ov.bot === 'object') Object.assign(out.bot, clone(ov.bot));
+  if (ov.settings && typeof ov.settings === 'object') {
+    Object.keys(ov.settings).forEach(function (k) {
+      const v = ov.settings[k];
+      if (k === 'actionCommands' && v && typeof v === 'object') {
+        out.settings.actionCommands = Object.assign({}, out.settings.actionCommands || {});
+        Object.keys(v).forEach(function (ak) {
+          out.settings.actionCommands[ak] = Object.assign({}, out.settings.actionCommands[ak] || {}, clone(v[ak] || {}));
+        });
+      } else if (v !== undefined) out.settings[k] = clone(v);
+    });
+  }
+  if (ov.movement && typeof ov.movement === 'object') Object.assign(out.movement, clone(ov.movement));
+  [['dances', 'd_'], ['destinations', 't_'], ['customCommands', 'c_']].forEach(function (pair) {
+    const name = pair[0], prefix = pair[1];
+    const cur = stableList(out[name], prefix);
+    const curMap = new Map(); cur.forEach(function (x) { curMap.set(String(x.id), x); });
+    const removed = new Set((Array.isArray(ov[name + 'Removed']) ? ov[name + 'Removed'] : []).map(String));
+    removed.forEach(function (id) { curMap.delete(id); });
+    (Array.isArray(ov[name]) ? ov[name] : []).forEach(function (item) {
+      const id = String(item && item.id || '');
+      if (!id) { curMap.set('new_' + curMap.size + '_' + JSON.stringify(item).length, clone(item)); return; }
+      const old = curMap.get(id);
+      curMap.set(id, old ? Object.assign({}, old, clone(item)) : clone(item));
+    });
+    out[name] = Array.from(curMap.values());
+  });
+  out.settings._danceLayoutV3 = true;
+  return out;
+}
+function extraBotConfig(def) {
+  return applyBotOverrides(ownerBaseCfg(), (def && def.overrides) || {});
+}
+function extraRuntimeOf(id) {
+  return extraRuntimes.get(String(id)) || null;
+}
 function extraBotInfo(def) {
   const rec = extraRuntimeOf(def.id);
   const st = rec ? rec.status : { connected: false, error: null, startedAt: null, botUserId: null };
+  let connected = !!st.connected;
+  if (rec && rec.runtime && typeof rec.runtime.getDiagnostics === 'function') {
+    try { connected = !!rec.runtime.getDiagnostics().connected; } catch (e) {}
+  }
   return {
     id: def.id, name: def.name, roomId: def.roomId || '',
     tokenSet: !!String(def.token || '').trim(),
     tokenPreview: maskToken(def.token),
     autoStart: def.autoStart !== false,
-    running: !!rec, connected: !!st.connected,
+    running: !!rec, connected: connected,
     startedAt: st.startedAt || null, error: st.error || null,
-    botUserId: st.botUserId || null
+    botUserId: st.botUserId || null,
+    customConfig: !!(def.overrides && Object.keys(def.overrides).length)
   };
 }
 function getBotList() {
-  const base = clone(config || loadAccount(DEFAULT_USER));
+  const base = config || loadAccount(DEFAULT_USER);
   const main = {
     id: 'main', name: (base.bot && base.bot.name) || DEFAULT_USER,
     roomId: (base.bot && base.bot.roomId) || '',
@@ -682,6 +865,21 @@ function getBotList() {
     botUserId: status.botUserId || null, isMain: true
   };
   return [main].concat(extraBotDefs.map(extraBotInfo));
+}
+function getBotSender(botId) {
+  const id = String(botId || 'main');
+  if (id === 'main') {
+    if (!bot || !liveConnected()) return { ok: false, error: 'البوت الرئيسي غير متصل بالروم' };
+    return { ok: true, runtime: bot, botId: 'main', botName: (config && config.bot && config.bot.name) || 'البوت الرئيسي' };
+  }
+  const rec = extraRuntimeOf(id);
+  const def = extraBotDefs.find(function (d) { return d.id === id; });
+  if (!def) return { ok: false, error: 'البوت المطلوب غير موجود' };
+  if (!rec || !rec.runtime) return { ok: false, error: 'البوت «' + def.name + '» غير مشغّل حالياً' };
+  let connected = !!rec.status.connected;
+  try { if (typeof rec.runtime.getDiagnostics === 'function') connected = !!rec.runtime.getDiagnostics().connected; } catch (e) {}
+  if (!connected) return { ok: false, error: 'البوت «' + def.name + '» غير متصل بالروم' };
+  return { ok: true, runtime: rec.runtime, botId: id, botName: def.name };
 }
 function startExtraBot(def) {
   const id = String(def.id || '');
@@ -694,7 +892,8 @@ function startExtraBot(def) {
     pushLog('⚠️ البوت «' + def.name + '» يحتاج API Token و Room ID خاصين به', 'error', true);
     return false;
   }
-  const base = clone(config || loadAccount(DEFAULT_USER));
+  // إعدادات هذا البوت = إعدادات الرئيسي + فروقاته الخاصة (أوامره، رقصاته، ترحيباته، انتقالاته...)
+  const base = extraBotConfig(def);
   base.bot = Object.assign({}, base.bot, { name: def.name, token: token, roomId: roomId });
   const rec = { status: { connected: false, botUserId: null, startedAt: Date.now(), error: null }, runtime: null, token: token, roomId: roomId, name: def.name };
   extraRuntimes.set(id, rec);
@@ -714,16 +913,22 @@ function startExtraBot(def) {
     },
     onConfigChange: function (newCfg) {
       try {
-        const c = clone(config || loadAccount(DEFAULT_USER));
-        // كل بوت إضافي يبقى في غرفته الخاصة وتوكنه الخاص دائماً
-        c.bot = Object.assign({}, c.bot, { name: def.name, token: token, roomId: roomId });
+        const baseCfg = ownerBaseCfg();
+        const eff = Object.assign({}, baseCfg, newCfg || {});
+        const cur = extraBotDefs.find(function (d) { return d.id === id; });
+        if (!cur) return;
+        cur.overrides = computeBotOverrides(baseCfg, eff);
+        saveExtraBotDefs();
         const rt = extraRuntimeOf(id);
-        if (rt && typeof rt.runtime.updateConfig === 'function') rt.runtime.updateConfig(c, { keepConnection: true });
+        const next = extraBotConfig(cur);
+        next.bot = Object.assign({}, next.bot, { name: cur.name, token: token, roomId: roomId });
+        if (rt && typeof rt.runtime.updateConfig === 'function') rt.runtime.updateConfig(next, { keepConnection: true });
         pushLog('✅ حفظ تلقائي من داخل اللعبة للبوت «' + def.name + '»', 'info', true);
       } catch (e) {}
     }
   });
   try {
+    rec.lastConfig = JSON.parse(JSON.stringify(extraBotConfig(def)));
     rec.runtime = createHighriseBot(runCfg);
     if (rec.runtime && rec.runtime.error) {
       rec.status.error = rec.runtime.error;
@@ -768,7 +973,8 @@ function syncExtraBotsConfig() {
     const ownRoom = rec.roomId || def.roomId || '';
     if (!ownToken || !ownRoom) return;
     try {
-      const c = clone(config);
+      // إعدادات خاصة بكل بوت (فروقاته فوق إعدادات الرئيسي) بدل نسخ إعدادات الرئيسي فوقها
+      const c = extraBotConfig(def);
       c.bot = Object.assign({}, c.bot, { name: def.name, token: ownToken, roomId: ownRoom });
       rec.runtime.updateConfig(c, { keepConnection: true });
     } catch (e) {}
@@ -1179,15 +1385,32 @@ const server = http.createServer(async function (req, res) {
     return;
   }
 
+  // قراءة إعدادات بوت معيّن (الرئيسي أو أي بوت إضافي) لعرضها وتعديلها في لوحة البوت
+  if (p === '/api/bots/config' && req.method === 'GET') {
+    if (!isOwner(user)) { json(res, 403, { ok: false, error: 'هذا الإجراء للمالك فقط' }); return; }
+    const id = String(url.searchParams.get('id') || 'main');
+    if (id === 'main') {
+      const cfg = ownerBaseCfg();
+      json(res, 200, { ok: true, id: 'main', name: (cfg.bot && cfg.bot.name) || DEFAULT_USER, isMain: true, customConfig: false, autoStart: true, roomId: (cfg.bot && cfg.bot.roomId) || '', tokenPreview: maskToken((cfg.bot && cfg.bot.token) || process.env.HIGHRISE_TOKEN), config: cfg });
+      return;
+    }
+    const def = extraBotDefs.find(function (d) { return d.id === id; });
+    if (!def) { json(res, 404, { ok: false, error: 'البوت غير موجود' }); return; }
+    const cfg = extraBotConfig(def);
+    cfg.bot = Object.assign({}, cfg.bot, { name: def.name, token: '', roomId: def.roomId || '' });
+    json(res, 200, { ok: true, id: def.id, name: def.name, isMain: false, customConfig: !!(def.overrides && Object.keys(def.overrides).length), autoStart: def.autoStart !== false, roomId: def.roomId || '', tokenPreview: maskToken(def.token), config: cfg });
+    return;
+  }
+
   if (p.startsWith('/api/') && req.method === 'POST') {
     try {
       const body = await readBody(req);
-      const ownerOnly = ['/api/start','/api/stop','/api/broadcast','/api/tunnel/start','/api/watchdog','/api/autodeploy','/api/exec','/api/doctor','/api/commands/update','/api/commands/smart','/api/commands/delete','/api/dances/named','/api/dances/fix-paid','/api/bots','/api/bots/add','/api/bots/update','/api/bots/control'];
+      const ownerOnly = ['/api/start','/api/stop','/api/broadcast','/api/tunnel/start','/api/watchdog','/api/autodeploy','/api/exec','/api/doctor','/api/commands/update','/api/commands/smart','/api/commands/delete','/api/dances/named','/api/dances/fix-paid','/api/bots','/api/bots/add','/api/bots/update','/api/bots/control','/api/bots/config'];
       if (ownerOnly.indexOf(p) !== -1 && !isOwner(user)) {
         json(res, 403, { ok: false, error: 'هذا الإجراء للمالك فقط' }); return;
       }
 
-      if (body && body.config && typeof body.config === 'object') {
+      if (p !== '/api/bots/config' && body && body.config && typeof body.config === 'object') {
   // ملفات الموقع (محمية بجلسة الدخول)
         if (!isOwner(user)) {
           const prev = loadAccount(user);
@@ -1240,11 +1463,26 @@ const server = http.createServer(async function (req, res) {
       else if (p === '/api/broadcast') {
         const text = String(body.text || '').trim();
         if (!text) { json(res, 400, { ok: false, error: 'اكتب رسالة أولاً' }); return; }
-        if (!bot || !status.connected) { json(res, 400, { ok: false, error: 'البوت غير متصل بالروم' }); return; }
-        bot.sendChat(text, body.targetUserId || null);
-        const entry = { time: new Date().toLocaleTimeString('ar'), type: 'manual_chat', user: 'المالك', text: text.slice(0, 120), ok: true };
+        const sender = getBotSender(body.botId || 'main');
+        if (!sender.ok) { json(res, 400, { ok: false, error: sender.error || 'البوت غير متصل بالروم' }); return; }
+        const target = body.targetUserId ? String(body.targetUserId) : null;
+        let result;
+        try {
+          if (typeof sender.runtime.sendChatAsync === 'function') result = await sender.runtime.sendChatAsync(text, target);
+          else if (typeof sender.runtime.sendChat === 'function') { sender.runtime.sendChat(text, target); result = { ok: true, estimated: true }; }
+          else result = { ok: false, error: 'هذا البوت لا يدعم الإرسال (حدّث الصفحة وأعد المحاولة)' };
+        } catch (e) { result = { ok: false, error: e.message || 'فشل الإرسال' }; }
+        if (!result || !result.ok) {
+          const errMsg = (result && result.error) || 'لم يتم إرسال الرسالة — تحقق من اتصال البوت';
+          pushLog('⚠️ فشل إرسال رسالة عبر «' + sender.botName + '»: ' + errMsg, 'error', true);
+          json(res, 502, { ok: false, error: errMsg, botId: sender.botId, botName: sender.botName });
+          return;
+        }
+        const entry = { time: new Date().toLocaleTimeString('ar'), type: 'manual_chat', botId: sender.botId, botName: sender.botName, user: 'المالك', text: text.slice(0, 120), ok: true };
         commandLog.push(entry); if (commandLog.length > 300) commandLog.shift(); broadcast('command', entry, true);
-        pushLog('📢 ' + (body.targetUserId ? 'همس للاعب: ' : 'رسالة للروم: ') + text.slice(0, 120), 'info', true);
+        pushLog('📢 [' + sender.botName + '] ' + (target ? 'همس للاعب: ' : 'رسالة للروم: ') + text.slice(0, 120), 'info', true);
+        json(res, 200, { ok: true, botId: sender.botId, botName: sender.botName, parts: result.parts || 1, sent: result.sent || 1, estimated: !!result.estimated, state: getState() });
+        return;
       }
       else if (p === '/api/exec') {
         if (!bot || !status.connected) { json(res, 400, { ok: false, error: 'البوت غير متصل بالروم' }); return; }
@@ -1312,10 +1550,10 @@ const server = http.createServer(async function (req, res) {
         const existing = extraBotDefs.find(function (d) { return d.id === id; });
         if (existing) { json(res, 400, { ok: false, error: 'يوجد بوت بنفس الاسم (' + id + ') — احذفه أولاً أو حدّثه' }); return; }
         if (extraBotDefs.length >= 50) { json(res, 400, { ok: false, error: 'الحد الأقصى 50 بوتاً إضافياً في نفس الموقع' }); return; }
-        const def = { id: id, name: name, token: token, roomId: roomId, autoStart: body.autoStart !== false };
+        const def = { id: id, name: name, token: token, roomId: roomId, autoStart: body.autoStart !== false, overrides: {} };
         extraBotDefs.push(def);
         saveExtraBotDefs();
-        const started = startExtraBot(def);
+        const started = def.autoStart === false ? false : startExtraBot(def);
         pushLog('🤖 أُضيف بوت جديد «' + name + '»' + (started ? ' وهو يعمل الآن ✅' : ' (أدخل بيانات صحيحة ثم شغّله)'), 'info', true);
         json(res, 200, { ok: true, started: started, bots: getBotList(), state: getState() });
         return;
@@ -1324,15 +1562,86 @@ const server = http.createServer(async function (req, res) {
         const id = String(body.id || '');
         const def = extraBotDefs.find(function (d) { return d.id === id; });
         if (!def) { json(res, 404, { ok: false, error: 'البوت غير موجود' }); return; }
+        const credChanged = (body.token && String(body.token).trim() !== String(def.token || '').trim()) ||
+          (body.roomId && String(body.roomId).trim() !== String(def.roomId || '').trim());
+        const wasAutoStart = def.autoStart !== false;
         if (body.name) def.name = String(body.name).trim().slice(0, 40);
         if (body.token) def.token = String(body.token).trim();
         if (body.roomId) def.roomId = String(body.roomId).trim();
         if (body.autoStart !== undefined) def.autoStart = body.autoStart !== false;
         saveExtraBotDefs();
+        const rec = extraRuntimeOf(id);
         if (def.autoStart === false) stopExtraBot(id, true);
-        else if (extraRuntimeOf(id)) startExtraBot(def);
-        pushLog('✏️ حدّثت إعدادات البوت «' + def.name + '»', 'info', true);
+        else if (rec && credChanged) startExtraBot(def);
+        else if (!rec && !wasAutoStart && def.autoStart !== false) startExtraBot(def);
+        else if (rec) {
+          try {
+            const c = extraBotConfig(def);
+            c.bot = Object.assign({}, c.bot, { name: def.name, token: def.token, roomId: def.roomId });
+            rec.runtime.updateConfig(c, { keepConnection: true });
+            rec.name = def.name;
+          } catch (e) {}
+        }
+        pushLog('✏️ حدّثت بيانات البوت «' + def.name + '»', 'info', true);
         json(res, 200, { ok: true, bots: getBotList(), state: getState() });
+        return;
+      }
+      else if (p === '/api/bots/config' && req.method === 'POST') {
+        const id = String(body.id || 'main');
+        const incoming = body.config;
+        if (!incoming || typeof incoming !== 'object') { json(res, 400, { ok: false, error: 'الإعدادات غير صالحة' }); return; }
+        if (id === 'main') {
+          const prev = loadAccount(user);
+          const next = clone(incoming);
+          next.bot = Object.assign({}, prev.bot || {}, next.bot || {}, { ownerUsername: user });
+          next.bot.token = String((incoming.bot && incoming.bot.token) || '').trim() || prev.bot.token || '';
+          next.bot.roomId = String((incoming.bot && incoming.bot.roomId) || '').trim() || prev.bot.roomId || '';
+          next.settings = Object.assign({}, prev.settings || {}, next.settings || {});
+          next.settings.actionCommands = Object.assign({}, (prev.settings && prev.settings.actionCommands) || {}, (next.settings && next.settings.actionCommands) || {});
+          next.movement = Object.assign({}, prev.movement || {}, next.movement || {});
+          if (next.movement.teleportEmote === undefined) next.movement.teleportEmote = false;
+          const credChanged = running && ((prev.bot && prev.bot.token && String(prev.bot.token).trim() !== String(next.bot.token).trim()) ||
+            (prev.bot && prev.bot.roomId && String(prev.bot.roomId).trim() !== String(next.bot.roomId).trim()));
+          sanitizeFreeConfig(next);
+          saveAccount(user, next);
+          config = next;
+          currentOwner = user;
+          if (running) {
+            if (credChanged) { manualStopped = false; startBot(user); }
+            else applyLiveConfig(user);
+          }
+          pushLog('💾 حُفظت إعدادات البوت الرئيسي «' + (next.bot.name || DEFAULT_USER) + '»', 'info', true);
+          broadcast('status', getState(), true);
+          json(res, 200, { ok: true, id: 'main', saved: true, config: next, bots: getBotList(), state: getState() });
+          return;
+        }
+        const def = extraBotDefs.find(function (d) { return d.id === id; });
+        if (!def) { json(res, 404, { ok: false, error: 'البوت غير موجود' }); return; }
+        if (body.name) def.name = String(body.name).trim().slice(0, 40);
+        const base = ownerBaseCfg();
+        const next = clone(incoming);
+        next.bot = Object.assign({}, base.bot || {}, next.bot || {}, { name: def.name, ownerUsername: base.bot && base.bot.ownerUsername });
+        delete next.bot.token; delete next.bot.roomId;
+        next.settings = Object.assign({}, base.settings || {}, next.settings || {});
+        next.movement = Object.assign({}, base.movement || {}, next.movement || {});
+        def.overrides = computeBotOverrides(base, next);
+        saveExtraBotDefs();
+        const rec = extraRuntimeOf(id);
+        let applied = false;
+        if (rec && rec.runtime) {
+          try {
+            const eff = extraBotConfig(def);
+            eff.bot = Object.assign({}, eff.bot, { name: def.name, token: def.token, roomId: def.roomId });
+            rec.runtime.updateConfig(eff, { keepConnection: true });
+            rec.name = def.name;
+            applied = true;
+          } catch (e) {}
+        }
+        pushLog('💾 حُفظت إعدادات البوت «' + def.name + '»' + (applied ? ' وطُبّقت فوراً ✅' : ''), 'info', true);
+        broadcast('status', getState(), true);
+        const outCfg = extraBotConfig(def);
+        outCfg.bot = Object.assign({}, outCfg.bot, { name: def.name });
+        json(res, 200, { ok: true, id: def.id, name: def.name, saved: true, applied: applied, config: outCfg, bots: getBotList(), state: getState() });
         return;
       }
       else if (p === '/api/bots/control' && req.method === 'POST') {
@@ -1380,19 +1689,29 @@ const server = http.createServer(async function (req, res) {
           const fullPath = parts.join('.');
           if (parts[1] === 'actionCommands' && parts[0] === 'settings') {
             const prevObj = (obj[lastKey] && typeof obj[lastKey] === 'object') ? obj[lastKey] : {};
+            let roles = rolesOfItem({ roles: prevObj.roles, access: prevObj.access || 'public' });
+            if (body.roles != null) { const rr = normalizeRolesInput(body.roles); if (rr.length) roles = rr; }
+            else if (body.access != null) { const rr = normalizeRolesInput([body.access]); if (rr.length) roles = rr; }
             const nextObj = {
               words: body.words != null ? String(body.words).slice(0, 500) : (prevObj.words || ''),
-              access: body.access != null ? (['public', 'vip', 'owner'].indexOf(body.access) !== -1 ? body.access : 'public') : (prevObj.access || 'public'),
+              access: accessFromRolesServer(roles),
+              roles: roles,
               enabled: body.enabled != null ? body.enabled !== false : prevObj.enabled !== false
             };
             if (prevObj.actorEmoteId) nextObj.actorEmoteId = prevObj.actorEmoteId;
             if (prevObj.victimEmoteId) nextObj.victimEmoteId = prevObj.victimEmoteId;
             obj[lastKey] = nextObj;
-            target = Object.assign({ key: fullPath }, nextObj);
+            target = Object.assign({ key: fullPath, rolesLabel: roles.map(function (r) { return ROLES_LABELS_SRV[r] || r; }).join(' + ') }, nextObj);
           } else {
             obj[lastKey] = String(body.words != null ? body.words : '').slice(0, 500);
             if (fullPath === 'bot.welcomeMessage') cfg.settings.welcomeOnJoin = body.enabled !== false;
-            if (fullPath === 'movement.upWords' || fullPath === 'movement.downWords') cfg.movement.enabled = body.enabled !== false;
+            if (fullPath === 'movement.upWords' || fullPath === 'movement.downWords') {
+              cfg.movement.enabled = body.enabled !== false;
+              if (body.roles != null) {
+                const rr = normalizeRolesInput(body.roles);
+                if (rr.length) { cfg.movement.roles = rr; cfg.movement.access = accessFromRolesServer(rr); }
+              }
+            }
             target = { key: fullPath, words: obj[lastKey], enabled: body.enabled !== false, access: body.access || 'public' };
           }
         } else {
@@ -1408,7 +1727,13 @@ const server = http.createServer(async function (req, res) {
             target.emoteId = eid ? FREE.guardFreeEmote(eid, id || target.words) : '';
           }
           if (body.enabled != null) target.enabled = body.enabled !== false;
-          if (body.access != null) target.access = ['vip', 'owner'].indexOf(body.access) !== -1 ? body.access : 'public';
+          if (body.roles != null) {
+            const rr = normalizeRolesInput(body.roles);
+            if (rr.length) { target.roles = rr; target.access = accessFromRolesServer(rr); }
+          } else if (body.access != null) {
+            const rr = normalizeRolesInput([body.access]);
+            if (rr.length) { target.roles = rr; target.access = accessFromRolesServer(rr); }
+          }
         }
         sanitizeFreeConfig(cfg);
         saveAccount(user, cfg);
@@ -1416,7 +1741,7 @@ const server = http.createServer(async function (req, res) {
         applyLiveConfig(user);
         pushLog('✏️ تعديل أمر: ' + (body.name || id) + ' ← ' + (body.words || ''), 'info');
         broadcast('status', getState(), true);
-        json(res, 200, { ok: true, command: kind === 'system' ? target : { id: target.id, name: target.name, words: target.words, enabled: target.enabled } });
+        json(res, 200, { ok: true, command: kind === 'system' ? target : { id: target.id, name: target.name, words: target.words, enabled: target.enabled, roles: target.roles || rolesOfItem(target), access: target.access || 'public' } });
         return;
       }
       else if (p === '/api/tunnel/start') { await startTunnel(); }

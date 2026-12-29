@@ -259,12 +259,165 @@
       const vips = settings.vipUsers || [];
       return hasName(vips, user);
     }
+    function isManagerUser(user) {
+      if (!user) return false;
+      if (isOwnerUser(user)) return true;
+      return hasName(settings.managers || [], user);
+    }
+
+    /* ===== نظام الرتب المتعدد: مالك / إداري / مشرفين / VIP / لاعبين عاديين ===== */
+    const ROLE_IDS = ['owner', 'manager', 'moderator', 'vip', 'public'];
+    const ROLE_LABELS = {
+      owner: '👑 المالك', manager: '🧑‍💼 إداري', moderator: '🛡️ المشرفين', vip: '⭐ VIP', public: '👤 اللاعبين العاديين'
+    };
+    function normalizeRoleId(r) {
+      const s = normalize(r);
+      if (!s) return '';
+      if (s === 'owner' || s === 'المالك' || s === 'مالك' || s === 'صاحب الروم') return 'owner';
+      if (s === 'manager' || s === 'اداري' || s === 'الاداري' || s === 'مدير' || s === 'المدير' || s === 'اداره' || s === 'management') return 'manager';
+      if (s === 'moderator' || s === 'مشرف' || s === 'مشرفين' || s === 'المشرفين' || s === 'مشرفون' || s === 'ادمن' || s === 'الادمن' || s === 'ادمنيه' || s === 'admin' || s === 'mod') return 'moderator';
+      if (s === 'vip' || s === 'في اي بي' || s === 'مميز' || s === 'مميزين' || s === 'المميزين' || s === 'premium') return 'vip';
+      if (s === 'public' || s === 'عام' || s === 'عامه' || s === 'العام' || s === 'عادي' || s === 'عاديين' || s === 'اللاعبين' || s === 'لاعبين' || s === 'لاعب' || s === 'الكل' || s === 'كل' || s === 'all' || s === 'everyone' || s === 'member' || s === 'members' || s === 'users') return 'public';
+      return '';
+    }
+    function normalizeRoleList(list) {
+      const out = [];
+      (Array.isArray(list) ? list : [list]).forEach(function (r) {
+        const id = normalizeRoleId(r);
+        if (id && out.indexOf(id) === -1) out.push(id);
+      });
+      if (out.indexOf('public') !== -1) return ['public'];
+      return out;
+    }
+    function rolesFromAccess(access, roles) {
+      if (Array.isArray(roles) && roles.length) {
+        const r = normalizeRoleList(roles);
+        if (r.length) return r;
+      }
+      if (Array.isArray(access) && access.length) {
+        const r = normalizeRoleList(access);
+        if (r.length) return r;
+      }
+      const a = normalize(access || 'public');
+      if (a === 'owner') return ['owner'];
+      if (a === 'vip') return ['vip'];
+      if (a === 'admin' || a === 'moderator') return ['moderator'];
+      if (a === 'manager' || a === 'اداري') return ['manager'];
+      return ['public'];
+    }
+    function rolesLabel(list) {
+      const r = normalizeRoleList(list);
+      return r.map(function (x) { return ROLE_LABELS[x] || x; }).join(' + ');
+    }
+    // يفهم رد اللاعب/المالك على سؤال «لمن هذا الانتقال؟» بأي صيغة: «المشرفين + vip» أو «اداري و vip» أو «الكل» أو «المالك فقط»...
+    function parseRolesFromText(text) {
+      const out = [];
+      const add = function (id) { if (id && out.indexOf(id) === -1) out.push(id); };
+      const toks = normalize(text).split(/\s+/).filter(Boolean);
+      toks.forEach(function (tok) {
+        if (!tok) return;
+        let id = normalizeRoleId(tok);
+        if (!id && tok.length > 2 && tok.charAt(0) === 'و') id = normalizeRoleId(tok.slice(1));
+        if (!id && tok.length > 2 && tok.charAt(0) === 'ب') id = normalizeRoleId(tok.slice(1));
+        if (id) add(id);
+        else if (tok === 'مع' || tok === 'و' || tok === 'زائد' || tok === 'plus' || tok === 'and' || tok === 'فقط' || tok === 'only') { /* كلمات ربط */ }
+      });
+      if (!out.length) return null;
+      if (out.indexOf('public') !== -1) return ['public'];
+      return out;
+    }
+    function accessFromRoles(roles) {
+      const r = normalizeRoleList(roles);
+      if (r.indexOf('public') !== -1) return 'public';
+      if (r.length === 1) {
+        if (r[0] === 'owner') return 'owner';
+        if (r[0] === 'vip') return 'vip';
+        if (r[0] === 'moderator') return 'admin';
+      }
+      return 'vip';
+    }
+    function rolesSummaryShort(roles) {
+      const r = normalizeRoleList(roles);
+      return r.map(function (x) {
+        return x === 'owner' ? 'المالك' : x === 'manager' ? 'اداري' : x === 'moderator' ? 'المشرفين' : x === 'vip' ? 'VIP' : 'العامين';
+      }).join(' + ');
+    }
+    function roleSetOf(user) {
+      const set = new Set(['public']);
+      if (!user) return set;
+      if (user._panel || isOwnerUser(user)) {
+        ['owner', 'manager', 'moderator', 'vip'].forEach(function (r) { set.add(r); });
+        return set;
+      }
+      if (hasName(settings.managers || [], user)) { set.add('manager'); set.add('vip'); }
+      if (hasName(settings.botAdmins || [], user)) { set.add('moderator'); set.add('vip'); }
+      if (hasName(settings.vipUsers || [], user)) set.add('vip');
+      return set;
+    }
+    // صلاحيات رتبة «إداري»: يحدّدها المالك (كل الصلاحيات أو أوامر محددة)
+    function managerAllowsKind(kind) {
+      if (kind === 'stop' || kind === 'help') return true;
+      const mp = settings.managerPerms;
+      if (!mp || typeof mp !== 'object') return true;
+      if (mp.all !== false) return true;
+      const perms = Array.isArray(mp.perms) ? mp.perms.map(String) : [];
+      if (perms.indexOf('all') !== -1) return true;
+      const map = {
+        dance: 'dances', teleport: 'teleports', custom: 'custom', up: 'movement', down: 'movement',
+        fetch: 'fetch', return: 'return', hit: 'hit', take: 'take', admin: 'admin', danceList: 'danceList'
+      };
+      const need = map[kind];
+      return !!need && perms.indexOf(need) !== -1;
+    }
+    // إداري مقيّد: المالك حدّد له صلاحيات محددة (managerPerms.all === false) — يُسمح له فقط بما اختاره المالك
+    // (المشرف المضاف في botAdmins لا يُقيَّد بصلاحيات الإداري، والمالك غير مقيّد أبداً)
+    function isRestrictedManager(user) {
+      if (!user || user._panel || isOwnerUser(user)) return false;
+      if (!hasName(settings.managers || [], user)) return false;
+      if (hasName(settings.botAdmins || [], user)) return false;
+      const mp = settings.managerPerms;
+      if (!mp || typeof mp !== 'object' || mp.all !== false) return false;
+      const perms = Array.isArray(mp.perms) ? mp.perms : [];
+      return perms.indexOf('all') === -1;
+    }
+    function isCommandAllowed(user, cmd) {
+      if (!user || !cmd) return false;
+      if (cmd.kind === 'stop' || cmd.kind === 'help') return true;
+      if (user._panel || isOwnerUser(user)) return true;
+      if (isRestrictedManager(user)) return managerAllowsKind(cmd.kind);
+      const req = rolesFromAccess(cmd.access, cmd.roles);
+      if (req.indexOf('public') !== -1) return true;
+      const have = roleSetOf(user);
+      const matched = req.filter(function (r) { return have.has(r); });
+      if (!matched.length) return false;
+      const viaOther = matched.some(function (r) { return r !== 'manager'; });
+      if (!viaOther) return managerAllowsKind(cmd.kind);
+      return true;
+    }
+    function canUseAccess(user, access, roles, kind) {
+      if (user && !user._panel && !isOwnerUser(user) && kind && isRestrictedManager(user)) return managerAllowsKind(kind);
+      const req = rolesFromAccess(access, roles);
+      if (req.indexOf('public') !== -1) return true;
+      if (user && (user._panel || isOwnerUser(user))) return true;
+      if (!user) return false;
+      const have = roleSetOf(user);
+      const matched = req.filter(function (r) { return have.has(r); });
+      if (!matched.length) return false;
+      if (kind) {
+        const viaOther = matched.some(function (r) { return r !== 'manager'; });
+        if (!viaOther) return managerAllowsKind(kind);
+      }
+      return true;
+    }
+    function canUseAdminCommands(user) {
+      if (!user) return false;
+      if (user._panel || isBotAdmin(user)) return true;
+      if (isManagerUser(user)) return managerAllowsKind('admin');
+      return false;
+    }
     function canUseDestination(user, dest) {
       if (!dest) return false;
-      const access = dest.access || 'public';
-      if (access === 'owner') return isOwnerUser(user);
-      if (access === 'vip') return isVipUser(user);
-      return true;
+      return canUseAccess(user, dest.access || 'public', dest.roles, 'teleport');
     }
     function persistConfig() {
       if (typeof config.onConfigChange === 'function') {
@@ -319,11 +472,15 @@
       });
     }
     let nextChatSlotAt = 0;
+    function chatPayload(chunk, userId) {
+      // مهم: Highrise يتوقع الحقل whisper_target_id موجوداً دائماً — قيمته null لرسالة الروم العامة
+      // (نفس بنية ChatRequest في SDK الرسمي highrise.bot@2.8.1). حذف الحقل يجعل السيرفر يتجاهل الرسالة أحياناً.
+      return { _type: 'ChatRequest', message: chunk, whisper_target_id: userId ? String(userId) : null };
+    }
     function sendChat(text, userId) {
       if (!text) return;
       splitMessage(String(text), 245).forEach(function (chunk) {
-        const payload = { _type: 'ChatRequest', message: chunk };
-        if (userId) payload.whisper_target_id = String(userId);
+        const payload = chatPayload(chunk, userId);
         const now = Date.now();
         const when = Math.max(now, nextChatSlotAt);
         nextChatSlotAt = when + 180;
@@ -336,11 +493,29 @@
     function sendChatNow(text, userId) {
       if (!text) return;
       splitMessage(String(text), 245).forEach(function (chunk) {
-        const payload = { _type: 'ChatRequest', message: chunk };
-        if (userId) payload.whisper_target_id = String(userId);
-        send(payload);
+        send(chatPayload(chunk, userId));
       });
       nextChatSlotAt = Math.max(nextChatSlotAt, Date.now() + 200);
+    }
+    // إرسال موثوق: ينتظر تأكيد Highrise لكل جزء ويرجع نتيجة حقيقية (تُستخدم لرسائل لوحة التحكم)
+    async function sendChatAsync(text, userId) {
+      if (!text) return { ok: false, error: 'الرسالة فارغة' };
+      const chunks = splitMessage(String(text), 245);
+      if (!chunks.length) return { ok: false, error: 'الرسالة فارغة' };
+      const target = userId ? String(userId) : null;
+      let sent = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        if (!ws || ws.readyState !== 1) return { ok: false, error: 'الاتصال بالروم غير مفتوح', sent: sent, parts: chunks.length };
+        try {
+          await request(chatPayload(chunks[i], target), 6000);
+          sent++;
+        } catch (e) {
+          return { ok: false, error: (e && e.message) || 'لم يصل تأكيد الإرسال من Highrise', sent: sent, parts: chunks.length };
+        }
+        if (i < chunks.length - 1) await new Promise(function (r) { setTimeout(r, 220); });
+      }
+      nextChatSlotAt = Math.max(nextChatSlotAt, Date.now() + 200);
+      return { ok: true, sent: sent, parts: chunks.length };
     }
     // مدد الإيموتات الحقيقية من كتالوج Highrise لضمان تكرار الرقصة دون قطعها في منتصفها
     const EMOTE_DURATIONS = (function () {
@@ -441,10 +616,12 @@
     const DEFAULT_FETCH_WORDS = 'جلب, اجلب, جيب, اجيب, جلب لاعب, هات, هاته, fetch, bring';
     const DEFAULT_RETURN_WORDS = 'ارجاع, ارجع, رجع, رجعه, رجوع, return, back';
     const DEFAULT_HIT_WORDS = 'ضرب, اضرب, صفعة, صفعه, اصفعه, اضربه, slap, hit, punch';
+    const DEFAULT_TAKE_WORDS = 'خذ, خذوا, ودي, اودي, نقل, انقل, take, move';
     const ACTION_META = {
       fetch:  { defaults: DEFAULT_FETCH_WORDS, label: 'جلب لاعب', actor: '', victim: '' },
       return: { defaults: DEFAULT_RETURN_WORDS, label: 'إرجاع اللاعب', actor: '', victim: '' },
-      hit:    { defaults: DEFAULT_HIT_WORDS, label: 'ضرب', actor: 'emote-slap', victim: 'emote-deathdrop' }
+      hit:    { defaults: DEFAULT_HIT_WORDS, label: 'ضرب', actor: 'emote-slap', victim: 'emote-deathdrop' },
+      take:   { defaults: DEFAULT_TAKE_WORDS, label: 'نقل لاعب إلى لاعب', actor: '', victim: '' }
     };
 
     function getAction(key) {
@@ -454,6 +631,7 @@
         key: key,
         words: ac.words != null && String(ac.words).trim() ? ac.words : meta.defaults,
         access: ac.access || 'public',
+        roles: Array.isArray(ac.roles) ? ac.roles.slice() : null,
         enabled: ac.enabled !== false,
         actorEmoteId: ac.actorEmoteId || meta.actor,
         victimEmoteId: ac.victimEmoteId || meta.victim,
@@ -488,7 +666,7 @@
       const allV = arabicVariants(clean);
       const order = [0, 4, 6, 3, 2, 5, 1];
       const entries = [];
-      ['fetch', 'return', 'hit'].forEach(function (k) {
+      ['fetch', 'return', 'hit', 'take'].forEach(function (k) {
         const ac = getAction(k);
         if (!ac.enabled) return;
         aliasSet(ac.words).forEach(function (a) { entries.push({ key: k, alias: a, alNo: canonStr(a), ac: ac }); });
@@ -529,6 +707,12 @@
         // وإن لم يوجد لاعب بهذا الاسم المتعدد تُتجاهل الرسالة بصمت لاحقاً (ليست أمراً)
         const eN = matchFirstWord(toks[0]);
         if (!eN) return;
+        // «خذ <شخص> إلى <شخص آخر>»: بقية الجملة تحتوي اسمين وحرف جر، فنمرّرها كاملة لأمر النقل
+        if (eN.key === 'take') {
+          const takeRest = toks.slice(1).join(' ').replace(/^[@#]/, '').trim();
+          if (takeRest) push('take', takeRest, eN.ac);
+          return;
+        }
         let rest = toks.slice(1);
         if (rest.length >= 2 && normalize(rest[0]) === 'لاعب') rest = rest.slice(1);
         if (!rest.length || rest.length > 4) return;
@@ -635,7 +819,8 @@
       const actCands = splitActionCandidates(text);
       if (actCands.length) {
         const act = actCands[0];
-        return { kind: act.key, arg: act.arg, candidates: actCands, sensitive: act.ac.access !== 'public', access: act.ac.access, ref: act.ac };
+        const actPublic = act.ac.access === 'public' || (Array.isArray(act.ac.roles) && act.ac.roles.indexOf('public') !== -1);
+        return { kind: act.key, arg: act.arg, candidates: actCands, sensitive: !actPublic, access: act.ac.access, roles: act.ac.roles || null, ref: act.ac };
       }
 
       // 2) فوق / تحت — كأمر مستقل فقط
@@ -644,7 +829,7 @@
       const upHit = matchWhole(text, upW) || matchWhole(text, ['فوق', 'قوف', 'up', 'subir']);
       const downHit = !upHit && (matchWhole(text, downW) || matchWhole(text, ['تحت', 'down', 'bajar']));
       if ((upHit || downHit) && moveCfg.enabled !== false) {
-        return { kind: upHit ? 'up' : 'down', words: upHit ? upW : downW, sensitive: moveCfg.sensitive === true, access: moveCfg.access || 'public' };
+        return { kind: upHit ? 'up' : 'down', words: upHit ? upW : downW, sensitive: moveCfg.sensitive === true, access: moveCfg.access || 'public', roles: Array.isArray(moveCfg.roles) ? moveCfg.roles : null };
       }
       return null;
     }
@@ -665,7 +850,7 @@
         const c = customCommands[i];
         if (!c || c.enabled === false) continue;
         if (matchWhole(text, wordList(c.words))) {
-          return { kind: 'custom', words: wordList(c.words), ref: c, sensitive: c.sensitive === true, access: c.access || 'public' };
+          return { kind: 'custom', words: wordList(c.words), ref: c, sensitive: c.sensitive === true, access: c.access || 'public', roles: Array.isArray(c.roles) ? c.roles : null };
         }
       }
 
@@ -702,7 +887,7 @@
         const tAliases = aliasSet(settings.teleportAliases || 'انتقال، انتقل، اذهب، tp، go').concat(aliasSet('روح انتقل اذهب'));
         if (tAliases.indexOf(first) !== -1 || (canonStr(first) && tAliases.indexOf(canonStr(first)) !== -1)) {
           const dest = findDestStrict(rest);
-          if (dest) return { kind: 'teleport', words: wordList(dest.words), ref: dest, sensitive: dest.sensitive === true, access: dest.access || 'public' };
+          if (dest) return { kind: 'teleport', words: wordList(dest.words), ref: dest, sensitive: dest.sensitive === true, access: dest.access || 'public', roles: Array.isArray(dest.roles) ? dest.roles : null };
         }
       }
 
@@ -736,47 +921,45 @@
       return null;
     }
 
-    function canUseAccess(user, access) {
-      const a = access || 'public';
-      if (a === 'owner') return isOwnerUser(user);
-      if (a === 'vip') return isVipUser(user) || isBotAdmin(user);
-      if (a === 'admin') return isBotAdmin(user);
-      return true;
-    }
-
     function roleOf(user) {
-      if (isOwnerUser(user)) return 'owner';
-      if (isBotAdmin(user)) return 'admin';
+      if (isOwnerUser(user) || (user && user._panel)) return 'owner';
+      if (isManagerUser(user)) return 'manager';
+      if (isBotAdmin(user)) return 'moderator';
       if (isVipUser(user)) return 'vip';
-      return 'member';
+      return 'public';
     }
     function roleLabel(role) {
-      return role === 'owner' ? '👑 المالك' : role === 'admin' ? '🛡️ مشرف' : role === 'vip' ? '⭐ VIP' : '👤 لاعب';
+      return ROLE_LABELS[role] || '👤 لاعب';
     }
 
     function helpText(user) {
       const role = roleOf(user);
       const lines = [String(botCfg.helpTitle || '📋 أوامر البوت') + ' — رتبتك: ' + roleLabel(role)];
-      const pubDests = destinations.filter(function (d) { return d.enabled !== false && (d.access || 'public') !== 'vip' && (d.access || 'public') !== 'owner'; });
-      const vipDests = destinations.filter(function (d) { return d.enabled !== false && d.access === 'vip'; });
+      const pubDests = destinations.filter(function (d) {
+        if (d.enabled === false) return false;
+        const r = rolesFromAccess(d.access || 'public', d.roles);
+        return r.indexOf('public') !== -1 || (r.indexOf('owner') === -1 && r.indexOf('manager') === -1 && r.indexOf('moderator') === -1 && r.indexOf('vip') === -1);
+      });
+      const restrictedDests = destinations.filter(function (d) { return d.enabled !== false && pubDests.indexOf(d) === -1 && canUseDestination(user, d); });
       lines.push('⏹ توقف (أو 0) لإيقاف الرقصة');
-      if (moveCfg.enabled !== false) lines.push('↕ فوق · تحت');
+      if (moveCfg.enabled !== false && canUseAccess(user, moveCfg.access || 'public', moveCfg.roles, 'movement')) lines.push('↕ فوق · تحت');
       lines.push('💃 الرقص: اكتب الرقم أو اسم الرقصة مباشرة، واكتب «قائمة الرقصات» لعرض جميع الرقصات بأرقامها');
       if (pubDests.length) lines.push('📍 الأماكن: ' + pubDests.map(function (d) { return wordList(d.words)[0] || d.name; }).join(' · '));
       const actionBits = [];
-      [['fetch', '<الاسم>'], ['return', '[الاسم]'], ['hit', '<الاسم>']].forEach(function (pair) {
+      const actionPairs = [['fetch', '<الاسم>'], ['return', '[الاسم]'], ['hit', '<الاسم>'], ['take', '<اسم> إلى <اسم>']];
+      actionPairs.forEach(function (pair) {
         const ac = getAction(pair[0]);
         if (!ac.enabled) return;
-        if (!canUseAccess(user, ac.access)) return;
+        if (!canUseAccess(user, ac.access, ac.roles, pair[0])) return;
         const firstW = wordList(ac.words)[0] || ac.label;
         actionBits.push(firstW + ' ' + pair[1]);
       });
       if (actionBits.length) lines.push('🎯 أوامر اللاعبين: ' + actionBits.join(' · '));
-      if (vipDests.length && role !== 'member') lines.push('⭐ VIP: ' + vipDests.map(function (d) { return wordList(d.words)[0] || d.name; }).join(' · '));
-      if (role === 'admin' || role === 'owner') {
-        lines.push('🛠 مشرف: اضف مميز <اسم> (add vip) · ازل مميز <اسم> (remove vip) · قائمة مميزين (vips) · اضف انتقال <اسم> هنا');
+      if (restrictedDests.length) lines.push('🔐 أماكن خاصة بك: ' + restrictedDests.map(function (d) { return (wordList(d.words)[0] || d.name) + ' [' + rolesLabel(rolesFromAccess(d.access || 'public', d.roles)).replace(/👑 |🧑‍💼 |🛡️ |⭐ |👤 /g, '') + ']'; }).join(' · '));
+      if (canUseAdminCommands(user)) {
+        lines.push('🛠 إدارة: اضف مميز <اسم> · ازل مميز <اسم> · قائمة مميزين · اضف انتقال <اسم> هنا (ويحدّد الرتب) · اضف مشرف <اسم> · اضف اداري <اسم>');
       }
-      if (role === 'owner') lines.push('👑 مالك: اضف ادمن <اسم> (add admin) · ازل ادمن <اسم> · قائمة ادمن');
+      if (role === 'owner') lines.push('👑 مالك: عرض الرتب · اضف اداري <اسم> · صلاحيات اداري <كل|رقص انتقال جلب ارجاع ضرب خذ اوامر> · اضف انتقال <اسم> هنا رتبة: مشرف + vip');
       return lines.join('\n');
     }
 
@@ -799,11 +982,7 @@
     }
 
     function allowedUser(user, cmd) {
-      const a = cmd.access || 'public';
-      if (a === 'owner') return isOwnerUser(user);
-      if (a === 'vip') return isVipUser(user);
-      if (a === 'admin') return isBotAdmin(user);
-      return true;
+      return isCommandAllowed(user, cmd || {});
     }
 
     function reply(text, user, sensitive) {
@@ -1124,12 +1303,13 @@
       }
 
       stopDanceLoop(target.id);
-      const dest = spotBeside(callerPos, 1.4);
+      // «جلب» = إحضار اللاعب إلى نفس إحداثياتك بالضبط (نفس x/y/z والاتجاه) — ليس أمامك أو بجانبك
+      const dest = { x: callerPos.x, y: callerPos.y, z: callerPos.z, facing: cleanFacing(callerPos.facing) };
       teleport(target.id, dest);
       positions.set(target.id, dest);
-      log('📥 جلب ' + (target.username || target.id) + ' إلى ' + caller.username);
-      sendChat('📥 جلبت ' + target.username + ' عندك ✅', caller.id);
-      sendChat('📥 ' + caller.username + ' أحضرك إلى مكانه — اكتب «ارجاع» للعودة إلى مكانك السابق', target.id);
+      log('📥 جلب ' + (target.username || target.id) + ' إلى نفس مكان ' + caller.username + ' بالضبط (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
+      sendChat('📥 جلبت ' + target.username + ' عندك بالضبط ✅', caller.id);
+      sendChat('📥 ' + caller.username + ' أحضرك إلى مكانه بالضبط — اكتب «ارجاع» للعودة إلى مكانك السابق', target.id);
       emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'fetch', name: target.username, ok: true });
     }
 
@@ -1202,14 +1382,106 @@
       emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'hit', name: target.username, ok: true });
     }
 
+    // «خذ <شخص> إلى <شخص آخر>» — ينقل الشخص الأول إلى نفس مكان الشخص الثاني بالضبط
+    async function executeTake(caller, arg, rawText, ac, cmdObj) {
+      const raw = String(arg || '').replace(/[\u200B-\u200F\u202A-\u202E]/g, '').trim();
+      const argClean = raw.replace(/^[@#]/, '');
+      if (!argClean) {
+        reply('اكتب: خذ <اسم الشخص> إلى <اسم الشخص الآخر> — مثال: خذ AmjedKd إلى bos3adi', caller, false);
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'take', name: '', ok: false });
+        return;
+      }
+      const preps = ['الى', 'إلى', 'الي', 'على', 'عند', 'لدي', 'ل', 'to', 'at', 'with'];
+      // نقسّم الجملة إلى كلمات مع الحفاظ على الرموز (مثل AmjedKd) كما هي
+      const rawTokens = argClean.split(/\s+/).filter(Boolean);
+      let sepIdx = -1;
+      for (let i = 1; i < rawTokens.length; i++) {
+        if (preps.indexOf(normalize(rawTokens[i])) !== -1) { sepIdx = i; break; }
+      }
+      let fromPart, toPart;
+      if (sepIdx !== -1) {
+        fromPart = rawTokens.slice(0, sepIdx).join(' ').trim();
+        toPart = rawTokens.slice(sepIdx + 1).join(' ').trim();
+      } else {
+        fromPart = rawTokens[0] || '';
+        toPart = rawTokens.slice(1).join(' ').trim();
+      }
+      if (!fromPart || !toPart) {
+        reply('اكتب: خذ <اسم الشخص> إلى <اسم الشخص الآخر> — مثال: خذ AmjedKd إلى bos3adi', caller, false);
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'take', name: '', ok: false });
+        return;
+      }
+      const resolveByFullName = async function (q) {
+        const cleanQ = cleanUsernameQuery(q);
+        if (!cleanQ) return null;
+        // 1) التطابق المعتاد (تام أو بادئة وحيدة)
+        const direct = await resolveRoomUser(cleanQ, true);
+        if (direct) return direct;
+        // 2) تطابق مرن يتجاهل _ و - و . والمسافات (bos3adi = Bos_3adi) من قائمة الروم الطازجة
+        let users = [];
+        try { users = await getRoomUsers(); } catch (e) { users = []; }
+        const qn = normalize(cleanQ).replace(/\s+/g, '');
+        if (!qn) return null;
+        let best = null, bestScore = -1;
+        (users || []).forEach(function (u) {
+          if (!u || !u.id || !u.username) return;
+          const un = normalize(u.username).replace(/\s+/g, '');
+          if (!un) return;
+          let score = -1;
+          if (un === qn) score = 1000;
+          else if (un.indexOf(qn) === 0) score = 600 + Math.min(qn.length, 99);
+          else if (qn.length >= 3 && qn.indexOf(un) === 0) score = 400 + Math.min(un.length, 99);
+          if (score > bestScore) { bestScore = score; best = u; }
+        });
+        return best;
+      };
+      const fromUser = await resolveByFullName(fromPart);
+      const toUser = await resolveByFullName(toPart);
+      if (!fromUser) {
+        reply('❌ لم أجد الشخص «' + fromPart.slice(0, 40) + '» في الروم حالياً. تأكد من اسمه تماماً.', caller, false);
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'take', name: fromPart, ok: false });
+        return;
+      }
+      if (!toUser) {
+        reply('❌ لم أجد الشخص «' + toPart.slice(0, 40) + '» في الروم حالياً. تأكد من اسمه تماماً.', caller, false);
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'take', name: toPart, ok: false });
+        return;
+      }
+      if (fromUser.id === toUser.id) {
+        reply('😄 الشخصان نفسهما — اختر شخصين مختلفين.', caller, false);
+        return;
+      }
+      // نجلب موقع الشخص الثاني (الوجهة) طازجاً ثم ننقل الأول إليه بالضبط
+      await refreshPositions(true);
+      const destPos = await ensurePosition(toUser.id) || positions.get(toUser.id) || toUser.position || null;
+      if (!destPos) {
+        reply('⚠️ لم ألتقط موقع «' + toUser.username + '» بعد — تحرّك خطوة بسيطة ثم أعد كتابة الأمر.', caller, false);
+        return;
+      }
+      const fromPos = positions.get(fromUser.id) || fromUser.position || null;
+      if (fromPos) {
+        savedSpots.set(fromUser.id, { x: fromPos.x, y: fromPos.y, z: fromPos.z, facing: fromPos.facing, by: caller.id, byName: caller.username, targetName: fromUser.username, at: Date.now() });
+        if (savedSpots.size > 80) { const oldestKey = savedSpots.keys().next().value; savedSpots.delete(oldestKey); }
+      }
+      lastFetchByCaller.set(caller.id, fromUser.id);
+      stopDanceLoop(fromUser.id);
+      const dest = { x: validCoord(destPos.x), y: validCoord(destPos.y), z: validCoord(destPos.z), facing: cleanFacing(destPos.facing) };
+      teleport(fromUser.id, dest);
+      positions.set(fromUser.id, dest);
+      log('🚚 خذ: ' + caller.username + ' نقل ' + fromUser.username + ' إلى ' + toUser.username + ' (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
+      sendChat('🚚 تم نقل ' + fromUser.username + ' إلى ' + toUser.username + ' ✅', caller.id);
+      sendChat('🚚 ' + caller.username + ' نقلك إلى مكان ' + toUser.username + ' — اكتب «ارجاع» للعودة إلى مكانك السابق', fromUser.id);
+      emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'take', name: fromUser.username + ' → ' + toUser.username, ok: true });
+    }
+
     function buildCommands() {
       const list = [];
       dances.forEach(function (d, i) {
         if (!d.emoteId) return;
-        list.push({ id: d.id || ('dance_' + i), kind: 'dance', words: wordList(d.words), ref: d, enabled: d.enabled !== false, sensitive: d.sensitive === true, access: d.access || 'public' });
+        list.push({ id: d.id || ('dance_' + i), kind: 'dance', words: wordList(d.words), ref: d, enabled: d.enabled !== false, sensitive: d.sensitive === true, access: d.access || 'public', roles: Array.isArray(d.roles) ? d.roles.slice() : null });
       });
       destinations.forEach(function (d, i) {
-        list.push({ id: d.id || ('dest_' + i), kind: 'teleport', words: wordList(d.words), ref: d, enabled: d.enabled !== false, sensitive: d.sensitive === true, access: d.access || 'public' });
+        list.push({ id: d.id || ('dest_' + i), kind: 'teleport', words: wordList(d.words), ref: d, enabled: d.enabled !== false, sensitive: d.sensitive === true, access: d.access || 'public', roles: Array.isArray(d.roles) ? d.roles.slice() : null });
       });
       return list;
     }
@@ -1242,7 +1514,7 @@
     }
 
     function parseAdminCommand(user, text) {
-      if (!isBotAdmin(user)) return null;
+      if (!canUseAdminCommands(user)) return null;
       const clean = cleanRaw(text).trim();
       const variants = arabicVariants(clean);
       for (let vi = 0; vi < variants.length; vi++) {
@@ -1260,7 +1532,8 @@
       const VIP_WORDS = '(?:vip|في\\s*اي\\s*بي|مميزين|مميز|تميز|premium)';
       const ADD_WORDS = '(?:اضف|ضيف|اضافه|اضاف|تغيير|عين|بدل|add|give|make)';
       const DEL_WORDS = '(?:ازل|احذف|حذف|شيل|ازاله|remove|del|delete|unvip)';
-      const ADM_WORDS = '(?:مشرفين|مشرف|ادمن|ادمنيه|مدير|admin|administrator|mod)';
+      const ADM_WORDS = '(?:مشرفين|مشرف|ادمن|ادمنيه|admin|administrator|mod)';
+      const MGR_WORDS = '(?:اداريين|اداري|الاداريين|الاداري|مديرين|مدير|managers?|management)';
 
       // cancel
       if (low === normalize('الغاء') || low === 'cancel') {
@@ -1271,41 +1544,46 @@
       const pending = pendingTeleport.get(user.id);
       if (pending && pending.ts && Date.now() - pending.ts > 60000) { pendingTeleport.delete(user.id); }
       if (pending && !(pending.ts && Date.now() - pending.ts > 60000)) {
-        if (/^(عام|public|عادي)$/i.test(low)) {
-          const dest = { id: 't' + Date.now().toString(36), name: pending.name, words: pending.name, x: pending.x, y: pending.y, z: pending.z, facing: pending.facing || 'FrontRight', reply: 'تم نقلك إلى ' + pending.name + ' ✅', access: 'public', enabled: true };
-          destinations.push(dest); persistConfig(); pendingTeleport.delete(user.id);
-          return { reply: '✅ تم حفظ انتقال عام "' + pending.name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') - أي شخص يكتب اسمه ينتقل', sensitive: true };
-        }
-        if (/^(vip|خاص|في\s*اي\s*بي|مميز)$/i.test(low)) {
-          const dest = { id: 't' + Date.now().toString(36), name: pending.name, words: pending.name, x: pending.x, y: pending.y, z: pending.z, facing: pending.facing || 'FrontRight', reply: 'تم نقلك إلى ' + pending.name + ' ⭐', access: 'vip', enabled: true };
-          destinations.push(dest); persistConfig(); pendingTeleport.delete(user.id);
-          return { reply: '✅ تم حفظ انتقال VIP "' + pending.name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') - VIP + المشرفين + المالك فقط', sensitive: true };
+        // رد المالك على سؤال «هذا المكان لمن بالضبط؟» — يدعم رتبة واحدة أو أكثر («المشرفين + vip» أو «اداري و vip»)
+        const chosenRoles = parseRolesFromText(text);
+        if (chosenRoles && chosenRoles.length) {
+          const dest = { id: 't' + Date.now().toString(36), name: pending.name, words: pending.name, x: pending.x, y: pending.y, z: pending.z, facing: pending.facing || 'FrontRight', reply: 'تم نقلك إلى ' + pending.name + ' ✅', roles: chosenRoles, access: accessFromRoles(chosenRoles), enabled: true };
+          destinations.push(dest);
+          pendingTeleport.delete(user.id);
+          refreshCommands();
+          persistConfig();
+          return { reply: '✅ تم حفظ الانتقال "' + pending.name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') لمن: ' + rolesSummaryShort(chosenRoles) + ' — اكتب «' + pending.name + '» أو «اذهب ' + pending.name + '» للانتقال', sensitive: true };
         }
       }
 
       // ===== حفظ الانتقال مباشرة: «حفظ موقع الانتقال» أو «حفظ <اسم>» أو «حفظ انتقال <اسم>» =====
       // يُحفظ فوراً في نفس إحداثيات اللاعب، وأي كتابة للاسم أو «اذهب <اسم>» أو «الانتقال» تنقل مباشرة بحزمة واحدة
-      const saveDestNow = function (rawName, rawAccess) {
+      const saveDestNow = function (rawName, rawAccess, rawRoles) {
         let name = String(rawName || '').trim().replace(/^[@#«"']+|[»"']+$/g, '');
         if (!name) return null;
         if (name.length > 40) name = name.slice(0, 40);
         const pos = positions.get(user.id);
         if (!pos) { refreshPositions(true).catch(function () {}); return { reply: 'ما لقيت موقعك الآن. تحرك خطوة ثم أعد المحاولة.', sensitive: true }; }
-        const acc = /^(?:vip|خاص|مميز)$/i.test(String(rawAccess || '')) ? 'vip' : 'public';
+        let roles = Array.isArray(rawRoles) ? normalizeRoleList(rawRoles) : null;
+        if (!roles || !roles.length) {
+          const parsed = rawAccess ? parseRolesFromText(String(rawAccess)) : null;
+          roles = (parsed && parsed.length) ? parsed : ['public'];
+        }
+        const acc = accessFromRoles(roles);
         const nName = normalize(name);
         let dest = destinations.find(function (d) { return normalize(d.name) === nName || wordList(d.words).some(function (w) { return w === nName || canonStr(w) === canonStr(nName); }); });
         if (!dest) {
-          dest = { id: 't' + Date.now().toString(36), name: name, words: name, x: 0, y: 0, z: 0, facing: 'FrontRight', reply: 'تم نقلك إلى ' + name + ' ✅', access: acc, enabled: true };
+          dest = { id: 't' + Date.now().toString(36), name: name, words: name, x: 0, y: 0, z: 0, facing: 'FrontRight', reply: 'تم نقلك إلى ' + name + ' ✅', access: acc, roles: roles, enabled: true };
           destinations.push(dest);
         }
         dest.x = validCoord(pos.x); dest.y = validCoord(pos.y); dest.z = validCoord(pos.z); dest.facing = cleanFacing(pos.facing);
-        dest.access = acc; dest.enabled = true;
+        dest.access = acc; dest.roles = roles; dest.enabled = true;
         if (!dest.words) dest.words = name;
         pendingTeleport.delete(user.id);
         refreshCommands();
         persistConfig();
         const how = name === 'الانتقال' ? 'اكتب «الانتقال»' : ('اكتب «' + name + '» أو «اذهب ' + name + '»');
-        return { reply: '✅ تم حفظ الانتقال "' + name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') — ' + how + ' للانتقال المباشر الفوري' + (acc === 'vip' ? ' (VIP فقط ⭐)' : ''), sensitive: true };
+        return { reply: '✅ تم حفظ الانتقال "' + name + '" عند (' + dest.x + ',' + dest.y + ',' + dest.z + ') — ' + how + ' للانتقال المباشر الفوري — لمن: ' + rolesSummaryShort(roles), sensitive: true };
       };
       const ACCESS_SUFFIX = '(?:\\s+(vip|خاص|مميز|عام|public|عادي))?';
       let r = null;
@@ -1313,20 +1591,115 @@
       if (/^(?:حفظ|احفظ|سجل|سجل|save)\s+(?:موقع\s+|مكان\s+|نقطه\s+|نقط\s+)?الانتقال(?:\s+هنا)?$/i.test(low)) {
         return saveDestNow('الانتقال', 'public');
       }
-      // (ب) مع اسم صريح بعد انتقال/نقطة/مكان/موقع: حفظ انتقال ط3، اضف انتقال ط3 هنا vip
-      r = low.match(new RegExp('^(?:ضع|سجل|حفظ|احفظ|اضف|ضيف|اضافه|add|save|set)\\s+(?:انتقال|نقطه|نقط|مكان|موقع|tp|teleport|spot|point)\\s+(\\S+)(?:\\s+هنا)?' + ACCESS_SUFFIX + '$', 'i'));
+      // (ب) مع اسم صريح بعد انتقال/نقطة/مكان/موقع: «ضع انتقال ط3 هنا» أو «اضف انتقال ط3 هنا vip» أو «اضف انتقال ط3 هنا المشرفين + vip»
+      r = low.match(/^(?:ضع|سجل|حفظ|احفظ|اضف|ضيف|اضافه|add|save|set)\s+(?:انتقال|نقطه|نقط|مكان|موقع|tp|teleport|spot|point)\s+(.+)$/i);
       if (r) {
-        let nm = r[1], acc = r[2] || '';
-        if (/^(?:vip|خاص|مميز|عام|public|عادي)$/i.test(nm)) { acc = nm; nm = ''; }
-        if (nm && nm !== 'هنا') return saveDestNow(nm, acc);
+        const tail = String(r[1] || '').trim();
+        const tks = tail.split(/\s+/).filter(Boolean);
+        let nm = tks.shift() || '';
+        if (nm === 'هنا') nm = 'الانتقال';
+        const restToks = tks.filter(function (x) { return x !== 'هنا'; });
+        const restText = restToks.join(' ');
+        const explicitRoles = parseRolesFromText(restText);
+        const nmAsRole = normalizeRoleId(nm);
+        if (nmAsRole && !restToks.length) {
+          // «اضف انتقال vip» بدون اسم → انتقال عام بالاسم الافتراضي «الانتقال»
+          return saveDestNow('الانتقال', '', [nmAsRole]);
+        }
+        if (nm && nm !== 'هنا') {
+          if (explicitRoles && explicitRoles.length) return saveDestNow(nm, '', explicitRoles);
+          // لم يحدّد الرتبة: نلتقط الموقع ونسأله «لمن هذا الانتقال؟» ثم نحفظ عند رده
+          const pos = positions.get(user.id);
+          if (!pos) { refreshPositions(true).catch(function () {}); return { reply: 'ما لقيت موقعك الآن. تحرك خطوة ثم أعد المحاولة.', sensitive: true }; }
+          pendingTeleport.set(user.id, { name: nm, x: validCoord(pos.x), y: validCoord(pos.y), z: validCoord(pos.z), facing: cleanFacing(pos.facing), ts: Date.now() });
+          return { reply: '📍 التقطت مكان الانتقال "' + nm + '" عند (' + validCoord(pos.x) + ',' + validCoord(pos.y) + ',' + validCoord(pos.z) + ').\nهذا المكان لمن بالضبط؟\n👑 المالك · 🧑‍💼 اداري · 🛡️ المشرفين · ⭐ vip · 👤 اللاعبين (العامين)\nاكتب رتبة واحدة أو أكثر مثل: المشرفين + vip — أو «الكل» — أو «الغاء».', sensitive: true };
+        }
       }
       // (ج) صيغة قصيرة: حفظ <اسم> [vip] — نتجنب التقاط «حفظ مميز/مشرف ...» الخاصة بأوامر أخرى
       r = low.match(new RegExp('^(?:حفظ|احفظ|سجل|سجل|save)\\s+(\\S+)' + ACCESS_SUFFIX + '$', 'i'));
       if (r) {
         const nm = r[1];
-        if (!/^(?:مميز|مميزين|vip|مشرف|مشرفين|ادمن|ادمنيه|اداريين|admin|admins)$/i.test(nm)) {
+        if (!/^(?:مميز|مميزين|vip|مشرف|مشرفين|ادمن|ادمنيه|اداري|اداريين|مدير|admin|admins|manager|managers)$/i.test(nm)) {
           return saveDestNow(nm, r[2] || '');
         }
+      }
+
+      // ===== رتبة «إداري»: يعيّن المالك من يكون إداري ويحدّد الصلاحيات والأوامر المسموحة له =====
+      const PERM_MAP = {
+        'رقص': 'dances', 'رقصات': 'dances', 'الرقص': 'dances', 'الرقصات': 'dances', 'dances': 'dances', 'dance': 'dances',
+        'انتقال': 'teleports', 'انتقالات': 'teleports', 'الانتقال': 'teleports', 'الانتقالات': 'teleports', 'teleport': 'teleports', 'teleports': 'teleports',
+        'جلب': 'fetch', 'الجلب': 'fetch', 'fetch': 'fetch',
+        'ارجاع': 'return', 'الارجاع': 'return', 'return': 'return',
+        'ضرب': 'hit', 'الضرب': 'hit', 'hit': 'hit', 'slap': 'hit',
+        'خذ': 'take', 'اخذ': 'take', 'نقل': 'take', 'النقل': 'take', 'take': 'take',
+        'اوامر': 'admin', 'الاوامر': 'admin', 'ادارة': 'admin', 'الادارة': 'admin', 'ادمن': 'admin', 'مشرف': 'admin', 'مشرفين': 'admin', 'vip': 'admin', 'admin': 'admin', 'list': 'danceList', 'قائمة': 'danceList'
+      };
+      const PERM_LABELS = { dances: '🩰 الرقصات', teleports: '📍 الانتقالات', fetch: '📥 الجلب', 'return': '↩️ الإرجاع', hit: '👊 الضرب', take: '🚚 النقل (خذ)', admin: '🛠 إدارة الأوامر (VIP/مشرفين/انتقالات)', danceList: '📋 قائمة الرقصات' };
+      const parsePerms = function (txt) {
+        const t = normalize(txt);
+        if (!t) return null;
+        const toks = t.split(/\s+/).filter(Boolean);
+        if (toks.some(function (x) { return x === 'كل' || x === 'الكل' || x === 'جميع' || x === 'all' || x === 'everything' || x === 'كامل' || x === 'كامله'; })) return { all: true, perms: [] };
+        const out = [];
+        toks.forEach(function (tk) {
+          if (tk === 'و' || tk === 'مع' || tk === 'plus' || tk === 'and') return;
+          let id = PERM_MAP[tk];
+          if (!id && tk.length > 2 && (tk.charAt(0) === 'و' || tk.charAt(0) === 'ب')) id = PERM_MAP[tk.slice(1)];
+          if (id && out.indexOf(id) === -1) out.push(id);
+        });
+        return out.length ? { all: false, perms: out } : null;
+      };
+      const permsSummary = function (mp) {
+        if (!mp || mp.all !== false) return 'كل الصلاحيات ✅';
+        const arr = Array.isArray(mp.perms) ? mp.perms : [];
+        return arr.length ? arr.map(function (p) { return PERM_LABELS[p] || p; }).join(' · ') : 'لا شيء';
+      };
+      const applyPerms = function (txt) {
+        const parsed = parsePerms(txt);
+        if (!parsed) return null;
+        settings.managerPerms = { all: !!parsed.all, perms: parsed.perms };
+        return settings.managerPerms;
+      };
+
+      // إضافة إداري (مع إمكانية تحديد صلاحياته مباشرة: اضف اداري Ahmed رقص انتقال)
+      r = low.match(new RegExp('^' + ADD_WORDS + '\\s+' + MGR_WORDS + '\\s+(\\S+)(?:\\s+(.*))?$', 'i'));
+      if (r) {
+        if (!isOwnerUser(user) && !user._panel) return { reply: 'فقط المالك يقدر يعيّن الإداريين', sensitive: true };
+        const name = ((mOrig(new RegExp(MGR_WORDS + '\\s+(\\S+)', 'i')) || r)[1]).trim().replace(/^[@#]/, '');
+        settings.managers = Array.isArray(settings.managers) ? settings.managers : [];
+        const ok = addUniqueName(settings.managers, name);
+        let permNote = '';
+        if (r[2]) {
+          const mp = applyPerms(r[2]);
+          if (mp) permNote = ' — الصلاحيات: ' + permsSummary(mp);
+        }
+        persistConfig();
+        return { reply: (ok ? ('🧑‍💼 تم تعيين ' + name + ' كإداري') : (name + ' موجود بالفعل كإداري')) + permNote, sensitive: true };
+      }
+      r = low.match(new RegExp('^' + DEL_WORDS + '\\s+' + MGR_WORDS + '\\s+(\\S+)$', 'i'));
+      if (r) {
+        if (!isOwnerUser(user) && !user._panel) return { reply: 'فقط المالك يقدر يحذف الإداريين', sensitive: true };
+        const name = ((mOrig(new RegExp(MGR_WORDS + '\\s+(\\S+)$', 'i')) || r)[1]).trim().replace(/^[@#]/, '');
+        settings.managers = Array.isArray(settings.managers) ? settings.managers : [];
+        const ok = removeName(settings.managers, name); persistConfig();
+        return { reply: ok ? ('🗑️ تمت إزالة ' + name + ' من الإداريين') : (name + ' غير موجود في الإداريين'), sensitive: true };
+      }
+      if (/^(?:قائمة|عرض|اعرض|list|show)?\s*(?:الاداريين|الاداري|اداريين|اداري|المديرين|managers?)(?:\s+list)?$/.test(low)) {
+        const list = Array.isArray(settings.managers) ? settings.managers : [];
+        return { reply: (list.length ? ('🧑‍💼 الإداريون (' + list.length + '): ' + list.join('، ')) : 'لا يوجد إداريون بعد — أضف: اضف اداري <اسم>') + '\nصلاحيات رتبة الإداري: ' + permsSummary(settings.managerPerms), sensitive: true };
+      }
+      // صلاحيات اداري كل | صلاحيات اداري رقص انتقال جلب ...
+      r = low.match(/^(?:صلاحيات|صلاحيه|permissions?)\s+(?:الاداري|اداري|manager|managers)(?:\s+(.+))?$/i);
+      if (r) {
+        if (!isOwnerUser(user) && !user._panel) return { reply: 'فقط المالك يقدر يغيّر صلاحيات الإداري', sensitive: true };
+        if (!r[1]) return { reply: '🧑‍💼 صلاحيات الإداري الحالية: ' + permsSummary(settings.managerPerms) + '\nلتغييرها اكتب: صلاحيات اداري كل — أو: صلاحيات اداري رقص انتقال جلب ارجاع ضرب خذ اوامر', sensitive: true };
+        const mp = applyPerms(r[1]);
+        if (!mp) return { reply: 'ما فهمت الصلاحيات. اكتب: صلاحيات اداري كل — أو كلمات مثل: رقص انتقال جلب ارجاع ضرب خذ اوامر', sensitive: true };
+        persistConfig();
+        return { reply: '✅ صلاحيات رتبة الإداري الآن: ' + permsSummary(mp), sensitive: true };
+      }
+      if (/^(?:عرض|قائمة|الرتب|الرتبة|roles?|show\s+roles|list\s+roles|من\s+في\s+الرتب)$/.test(low)) {
+        return { reply: '👥 الرتب:\n👑 المالك: ' + (botCfg.ownerUsername || '—') + '\n🧑‍💼 الإداريون (' + ((settings.managers || []).length) + '): ' + ((settings.managers || []).join('، ') || '—') + ' — صلاحياتهم: ' + permsSummary(settings.managerPerms) + '\n🛡️ المشرفون (' + ((settings.botAdmins || []).length) + '): ' + ((settings.botAdmins || []).join('، ') || '—') + '\n⭐ VIP (' + ((settings.vipUsers || []).length) + '): ' + ((settings.vipUsers || []).join('، ') || '—'), sensitive: true };
       }
 
       // VIP management — عربي بدون همزات + مرادفات «مميز» + إنجليزي، والاسم توكن واحد فقط (\S+)
@@ -1381,19 +1754,21 @@
         return { reply: '🗑️ تم حذف انتقال "' + (removed.name || name) + '"', sensitive: true };
       }
 
-      // list teleports
+      // list teleports (مع الرتب المسموحة لكل انتقال)
       if (/^(?:قائمة|list|show)?\s*(?:الانتقالات|الاماكن|المواقع|teleports?|tps?|spots?)(?:\s+list)?$/.test(low)) {
-        const pubs = destinations.filter(function(d){return d.enabled!==false && (d.access||'public')!=='vip';}).map(function(d){return d.name;});
-        const vips = destinations.filter(function(d){return d.enabled!==false && d.access==='vip';}).map(function(d){return d.name;});
-        return { reply: ('📍 عام: ' + (pubs.join('، ')||'—') + ' | ⭐ VIP: ' + (vips.join('، ')||'—')).slice(0,240), sensitive: true };
+        const lines = destinations.filter(function (d) { return d.enabled !== false; }).map(function (d) {
+          const rl = rolesFromAccess(d.access || 'public', d.roles);
+          return '• ' + d.name + ' [' + rolesSummaryShort(rl) + ']';
+        });
+        return { reply: ('📍 الانتقالات (' + lines.length + '):\n' + (lines.join('\n') || '—')).slice(0, 245), sensitive: true };
       }
 
       return null;
     }
 
     // ===== الترحيب عند الدخول والوداع عند الخروج حسب الفئة =====
-    const WELCOME_KEY_BY_ROLE = { owner: 'welcomeOwner', roomOwner: 'welcomeRoomOwner', admin: 'welcomeAdmin', vip: 'welcomeVip', 'public': 'welcomePublic' };
-    const FAREWELL_KEY_BY_ROLE = { owner: 'farewellOwner', roomOwner: 'farewellRoomOwner', admin: 'farewellAdmin', vip: 'farewellVip', 'public': 'farewellPublic' };
+    const WELCOME_KEY_BY_ROLE = { owner: 'welcomeOwner', roomOwner: 'welcomeRoomOwner', manager: 'welcomeManager', admin: 'welcomeAdmin', vip: 'welcomeVip', 'public': 'welcomePublic' };
+    const FAREWELL_KEY_BY_ROLE = { owner: 'farewellOwner', roomOwner: 'farewellRoomOwner', manager: 'farewellManager', admin: 'farewellAdmin', vip: 'farewellVip', 'public': 'farewellPublic' };
     const recentJoins = new Map();
 
     function memberRole(user) {
@@ -1401,6 +1776,7 @@
       const ownerName = normalize(botCfg.ownerUsername || '');
       if (ownerName && normalize(user.username || '') === ownerName) return 'owner';
       if (roomOwnerId && user.id && user.id === roomOwnerId) return 'roomOwner';
+      if (hasName(settings.managers || [], user)) return 'manager';
       if (hasName(settings.botAdmins || [], user)) return 'admin';
       if (hasName(settings.vipUsers || [], user)) return 'vip';
       return 'public';
@@ -1415,6 +1791,7 @@
       const map = kind === 'farewell' ? FAREWELL_KEY_BY_ROLE : WELCOME_KEY_BY_ROLE;
       let pool = settings[map[role]];
       // لو رسالة الفئة فارغة نرجع لرسائل العامة ثم لرسالة الترحيب القديمة
+      if ((!pool || !String(pool).trim()) && role === 'manager') pool = settings[map['admin']] || settings[map['public']];
       if ((!pool || !String(pool).trim()) && role !== 'public') pool = settings[map['public']];
       if (!pool || !String(pool).trim()) pool = kind === 'farewell' ? '👋 مع السلامة {name}!' : String(botCfg.welcomeMessage || 'أهلاً بك يا {name} 👋');
       let msg = pickMessageLine(pool);
@@ -1485,7 +1862,7 @@
       const strictStop = matchWhole(text, stopWordsList());
 
       // أوامر الإدارة داخل اللعبة أو من اللوحة (للمالك/المشرفين فقط)
-      if (!strictStop && isBotAdmin(user) && !matchWhole(text, helpWordsList()) && !matchWhole(text, danceListWordsList())) {
+      if (!strictStop && canUseAdminCommands(user) && !matchWhole(text, helpWordsList()) && !matchWhole(text, danceListWordsList())) {
         const adminRes = parseAdminCommand(user, text);
         if (adminRes) {
           log('🛠 أمر إدارة من ' + (user.username || user.id) + ': ' + text);
@@ -1511,9 +1888,8 @@
       }
 
       // فحص الصلاحيات (لكل أوامر النظام وحركة والرقصات والوجهات والجلب والضرب)
-      const access = cmd.access || 'public';
-      const allowed = access === 'owner' ? isOwnerUser(user) : access === 'vip' ? (isVipUser(user) || isBotAdmin(user)) : access === 'admin' ? isBotAdmin(user) : true;
-      if (cmd.kind !== 'stop' && cmd.kind !== 'help' && !allowed) {
+      const allowed = isCommandAllowed(user, cmd);
+      if (!allowed) {
         log('🔒 رفض أمر ' + cmd.kind + ' لغير المصرّح له: ' + (user.username || user.id));
         return;
       }
@@ -1522,7 +1898,7 @@
       if (cmd.kind === 'teleport' && cmd.ref && cmd.ref.enabled === false) return;
 
       log('أمر من ' + (user.username || user.id) + ': ' + text + ' → ' + cmd.kind);
-      if (['fetch', 'return', 'hit'].indexOf(cmd.kind) === -1) {
+      if (['fetch', 'return', 'hit', 'take'].indexOf(cmd.kind) === -1) {
         emitCommand({ user: user.username || user.id, userId: user.id, text: text, kind: cmd.kind, name: (cmd.ref && (cmd.ref.name || cmd.ref.emoteId)) || cmd.kind, ok: true });
       }
 
@@ -1547,15 +1923,15 @@
         if (cmd.kind === 'danceList') {
           const canSee = function (d) {
             if (d.enabled === false) return false;
-            if (isPanel || isVipUser(user)) return true;
-            return (d.access || 'public') !== 'vip' && (d.access || 'public') !== 'owner';
+            return canUseAccess(user, d.access || 'public', d.roles, 'dance');
           };
           const active = dances.filter(canSee);
           const lines = ['💃 قائمة الرقصات المتاحة (' + active.length + ') — اكتب الرقم أو الاسم وحدَه للتكرار، واكتب «توقف» للإيقاف:'];
           active.forEach(function (d) {
             const n = String(d.words || '').split(/[،,]/)[0].trim();
             const label = n ? ('#' + n) : (String(d.words || '').split(/[،,]/)[0].trim() || wordList(d.words)[0] || d.name || '');
-            const tag = (d.access === 'vip' || d.access === 'owner') ? ' ⭐' : '';
+            const rList = rolesFromAccess(d.access || 'public', d.roles);
+            const tag = rList.indexOf('public') === -1 ? ' 🔐' : '';
             lines.push(label + ' ' + (d.name || d.emoteId || '') + tag);
           });
           const txt = lines.join('\n');
@@ -1605,6 +1981,7 @@
         if (cmd.kind === 'fetch') { await executeFetch(user, cmd.arg, text, cmd); return; }
         if (cmd.kind === 'return') { await executeReturn(user, cmd.arg, text, cmd); return; }
         if (cmd.kind === 'hit') { await executeHit(user, cmd.arg, text, cmd.ref || getAction('hit'), cmd); return; }
+        if (cmd.kind === 'take') { await executeTake(user, cmd.arg, text, cmd.ref || getAction('take'), cmd); return; }
 
         if (cmd.kind === 'custom') {
           const c = cmd.ref;
@@ -1913,6 +2290,8 @@
         };
       },
       sendChat: sendChat,
+      sendChatNow: sendChatNow,
+      sendChatAsync: sendChatAsync,
       playEmote: playEmote,
       startDanceLoop: startDanceLoop,
       stopDanceForUser: stopDanceForUser,

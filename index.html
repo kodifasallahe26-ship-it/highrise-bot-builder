@@ -537,6 +537,10 @@
             <textarea id="broadcastText" rows="4" placeholder="مثال: أهلاً بالجميع، فعالية الرقصة تبدأ الآن 🎉"></textarea>
           </div>
           <div class="form-row">
+            <label>أرسل عبر أي بوت؟ <small>اختر البوت الذي يرسل الرسالة (الرئيسي أو أي بوت إضافي متصل)</small></label>
+            <select id="broadcastBot"><option value="main">👑 البوت الرئيسي</option></select>
+          </div>
+          <div class="form-row">
             <label>إرسال إلى <small>الروم كله افتراضياً، أو اختر لاعباً للهمس</small></label>
             <select id="broadcastTarget"><option value="">📢 كل اللاعبين في الروم</option></select>
           </div>
@@ -613,7 +617,7 @@
         </div>
         <div class="form-grid" style="margin-top:10px">
           <label class="switch"><input type="checkbox" id="catEnabled" checked /><span>مفعّل</span></label>
-          <label class="field"><span>الوصول</span><select id="catAccess"><option value="public">عام للجميع</option><option value="vip">VIP فقط</option><option value="owner">المالك فقط</option></select></label>
+          <div class="field"><span>لمن هذا الأمر؟ (يمكن اختيار أكثر من رتبة)</span><div class="role-checks" id="catRoles"></div></div>
         </div>
         <p class="hint-box">الأوامر تعمل عند كتابتها وحدها (أو «الأمر + اسم اللاعب» لأوامر جلب وضرب) بصيغتها السليمة أو المقلوبة أو أشكال العرض العربية — ولا تُنفّذ من داخل الجمل.</p>
         <div class="form-actions"><button class="btn btn-primary" id="btnCatSave">💾 حفظ وتطبيق فوراً</button><button class="btn btn-soft" id="btnCatCancel">إلغاء</button></div>
@@ -651,7 +655,7 @@
     <section class="tab-panel owner-only" id="tab-multibot" hidden>
       <div class="card">
         <div class="card-head"><h2>🤖 إضافة بوتات متعددة تعمل معاً في نفس الموقع</h2><span class="badge badge-green">للمالك فقط</span></div>
-        <p class="section-desc">أضف أي عدد من البوتات (حتى 50 بوتاً إضافياً) بتوكن/Room ID خاص بكل بوت، وكلها تعمل في وقت واحد وتستخدم نفس الأوامر والرقصات التي تضبطها في اللوحة. <strong>أنت وحدك المالك</strong> الذي يرى هذا التبويب ويتحكم بكل البوتات. ✅ <strong>كل بوت تضيفه يُحفظ تلقائياً ويشتغل لحاله بعد أي نشر أو إعادة تشغيل — بلا أي خطوات إضافية.</strong></p>
+        <p class="section-desc">أضف أي عدد من البوتات (حتى 50 بوتاً إضافياً) بتوكن/Room ID خاص بكل بوت، وكلها تعمل في وقت واحد. اضغط <strong>«⚙️ فتح البوت»</strong> على أي بوت لترى وتغيّر <strong>كل شيء خاص به وحده</strong>: الإعدادات، الأوامر، الانتقالات والرتب، الترحيبات والوداع، الرقصات والصلاحيات — دون أن تتأثر باقي البوتات. <strong>أنت وحدك المالك</strong> الذي يرى هذا التبويب. ✅ <strong>كل تعديل يُحفظ تلقائياً ويُطبّق فوراً.</strong></p>
         <div class="form-grid-3">
           <div class="form-row"><label>اسم البوت *</label><input type="text" id="newBotName" placeholder="مثال: بوت الغرفة 2" /></div>
           <div class="form-row"><label>API Token *</label><input type="password" id="newBotToken" placeholder="Highrise Bot API Token" autocomplete="off" /></div>
@@ -664,8 +668,143 @@
         <div class="hint-box">☁️ الحفظ التلقائي: البوتات التي تضيفها والرقصات المسماة وإعداداتك تُحفظ تلقائياً في مساحة Render خاصة بحسابك (متغير <code>HR_CLOUD_STATE</code>) وتُسترجَع وحدها عند أي نشر أو إعادة تشغيل. زر «نسخ إعدادات Render» اختياري فقط إن أردت نقلها يدوياً. التوكنات لا تُرفع إلى GitHub أبداً.</div>
       </div>
       <div class="card" style="margin-top:16px">
-        <div class="card-head"><h2>📋 البوتات الحالية</h2><button class="btn btn-soft btn-sm" id="btnCopyBotEnv">📋 نسخ إعدادات Render</button></div>
+        <div class="card-head"><h2>📋 كل البوتات التي أنشأتها</h2><button class="btn btn-soft btn-sm" id="btnCopyBotEnv">📋 نسخ إعدادات Render</button></div>
+        <p class="section-desc">اضغط <strong>«⚙️ فتح البوت»</strong> بجانب أي بوت (الرئيسي أو الإضافي) لتظهر لوحة ذلك البوت وتعدّل كل ما يخصه: المنافذ/الإعدادات، الأوامر، الانتقالات، الجلب/الإرجاع/الضرب/خذ، الرتب، الترحيبات والوداع، والرقصات.</p>
         <div id="botListBox"></div>
+      </div>
+
+      <!-- لوحة البوت الفردية: تظهر عند الضغط على «فتح البوت» -->
+      <div class="card" style="margin-top:16px" id="botPanelCard" hidden>
+        <div class="card-head">
+          <h2 id="botPanelTitle">⚙️ لوحة البوت</h2>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <span id="botPanelBadge"></span>
+            <button class="btn btn-soft btn-sm" id="btnBotpReload">🔄 إعادة تحميل</button>
+            <button class="btn btn-ghost btn-sm" id="btnBotpClose">✕ إغلاق</button>
+          </div>
+        </div>
+        <p class="section-desc" id="botPanelDesc"></p>
+        <div class="bot-tabs" id="botPanelTabs">
+          <button type="button" class="bot-tab active" data-botp="settings">⚙️ الإعدادات والمنافذ</button>
+          <button type="button" class="bot-tab" data-botp="commands">📚 الأوامر</button>
+          <button type="button" class="bot-tab" data-botp="teleports">📍 الانتقالات</button>
+          <button type="button" class="bot-tab" data-botp="welcome">💬 الترحيبات والوداع</button>
+          <button type="button" class="bot-tab" data-botp="roles">👥 الرتب والأعضاء</button>
+          <button type="button" class="bot-tab" data-botp="dances">💃 الرقصات والصلاحيات</button>
+        </div>
+
+        <!-- (1) الإعدادات والمنافذ -->
+        <div class="bot-pane active" data-botp="settings" id="botpPaneSettings">
+          <div class="form-grid-3">
+            <div class="form-row"><label>اسم البوت في اللوحة</label><input type="text" id="botpName" /></div>
+            <div class="form-row"><label>Room ID <small>غرفة هذا البوت</small></label><input type="text" id="botpRoom" dir="ltr" /></div>
+            <div class="form-row"><label>API Token <small id="botpTokenHint">اتركه فارغاً للإبقاء على التوكن الحالي</small></label><input type="password" id="botpToken" autocomplete="off" dir="ltr" /></div>
+          </div>
+          <div class="form-grid-3">
+            <div class="form-row"><label>بادئة الأوامر <small>فارغ = بدون بادئة</small></label><input type="text" id="botpPrefix" dir="ltr" /></div>
+            <div class="form-row"><label>طريقة الرد</label><select id="botpReplyMode"><option value="smart">تلقائي ذكي ✨</option><option value="whisper">همس دائماً 🤫</option><option value="room">شات الروم دائماً 📢</option><option value="off">إيقاف الردود</option></select></div>
+            <div class="form-row"><label>التبريد بين الأوامر (ms)</label><input type="number" id="botpCooldown" min="0" max="1500" /></div>
+          </div>
+          <div class="form-grid-3">
+            <div class="form-row"><label>عنوان قائمة الأوامر</label><input type="text" id="botpHelpTitle" /></div>
+            <div class="form-row"><label>كلمات قائمة الأوامر</label><input type="text" id="botpHelpWords" /></div>
+            <div class="form-row"><label>كلمات إيقاف الرقصة</label><input type="text" id="botpStopWords" /></div>
+          </div>
+          <div class="form-row"><label>كلمات قائمة الرقصات</label><input type="text" id="botpDanceListWords" /></div>
+          <div class="form-grid-2">
+            <div class="form-row"><label>كلمات الصعود (فوق)</label><input type="text" id="botpUpWords" /></div>
+            <div class="form-row"><label>كلمات النزول (تحت)</label><input type="text" id="botpDownWords" /></div>
+          </div>
+          <div class="form-grid-3">
+            <div class="form-row"><label>رد الصعود</label><input type="text" id="botpUpReply" /></div>
+            <div class="form-row"><label>رد النزول</label><input type="text" id="botpDownReply" /></div>
+            <div class="form-row"><label>خطوة الصعود (stepY)</label><input type="number" id="botpStepY" step="0.5" min="0" /></div>
+          </div>
+          <div class="form-row"><label>أمر فوق/تحت لمن؟ <small>اختر رتبة أو أكثر</small></label><div class="role-checks" id="botpMoveRoles"></div></div>
+          <div class="bot-toggle-grid">
+            <label class="bot-check"><input type="checkbox" id="botpAutoStart" /> تشغيل تلقائي مع الموقع</label>
+            <label class="bot-check"><input type="checkbox" id="botpMoveEnabled" /> تفعيل فوق/تحت</label>
+            <label class="bot-check"><input type="checkbox" id="botpMoveRelative" /> فوق/تحت نسبي حسب مكان اللاعب</label>
+            <label class="bot-check"><input type="checkbox" id="botpIgnoreWhispers" /> تجاهل الهمس</label>
+            <label class="bot-check"><input type="checkbox" id="botpLogPayloads" /> سجل الحزم (Debug)</label>
+          </div>
+        </div>
+
+        <!-- (2) الأوامر -->
+        <div class="bot-pane" data-botp="commands" id="botpPaneCommands">
+          <p class="section-desc">كل أوامر هذا البوت: الأساسية، أوامر اللاعبين (جلب/ارجاع/ضرب/خذ)، والأوامر المخصصة. عدّل الكلمات أو فعّل/عطّل أو حدّد لمن الأمر (علامات الصح بجانب كل رتبة).</p>
+          <div class="form-grid-3">
+            <div class="form-row"><label>بحث</label><input type="text" id="botpCmdSearch" placeholder="اكتب اسم الأمر أو كلمة منه..." /></div>
+            <div class="form-row"><label>القسم</label><select id="botpCmdFilter"><option value="all">الكل</option><option value="system">أوامر النظام والإجراءات</option><option value="custom">الأوامر المخصصة</option><option value="dest">الانتقالات</option></select></div>
+            <div class="form-row"><label>&nbsp;</label><div class="field-help" id="botpCmdCount"></div></div>
+          </div>
+          <div id="botpCmdList" class="bot-cmd-list"></div>
+        </div>
+
+        <!-- (3) الانتقالات -->
+        <div class="bot-pane" data-botp="teleports" id="botpPaneTeleports">
+          <p class="section-desc">أماكن الانتقال الخاصة بهذا البوت. لكل مكان: الكلمات، الإحداثيات، ولمن هو مسموح (اختر رتبة أو أكثر — «👤 اللاعبين العاديين» تعني للجميع). يمكنك إضافة مكان جديد أو حذف مكان.</p>
+          <div class="form-actions" style="justify-content:flex-start;margin-bottom:10px">
+            <button type="button" class="btn btn-soft" id="btnBotpAddDest">➕ إضافة انتقال جديد</button>
+          </div>
+          <div id="botpDestList" class="bot-cmd-list"></div>
+        </div>
+
+        <!-- (4) الترحيبات والوداع -->
+        <div class="bot-pane" data-botp="welcome" id="botpPaneWelcome">
+          <p class="section-desc">رسائل الترحيب عند دخول اللاعبين والوداع عند خروجهم لهذا البوت. اكتب <strong>سطراً لكل رسالة</strong> (الرسائل المتعددة تُختار عشوائياً)، واستخدم <code>{name}</code> لاسم اللاعب. الرسائل هنا خاصة بهذا البوت فقط.</p>
+          <div class="bot-toggle-grid">
+            <label class="bot-check"><input type="checkbox" id="botpWelcomeOn" /> ترحيب عند دخول لاعب</label>
+            <label class="bot-check"><input type="checkbox" id="botpWelcomeWhisper" /> إرسال الترحيب همساً (خاص)</label>
+            <label class="bot-check"><input type="checkbox" id="botpFarewellOn" /> وداع عند خروج لاعب</label>
+          </div>
+          <div class="form-row"><label>نص الترحيب الاحتياطي (إن كانت رسائل الفئة فارغة)</label><textarea id="botpLegacyWelcome" rows="2"></textarea></div>
+          <div class="form-grid-2">
+            <div class="form-row"><label>👑 ترحيب المالك</label><textarea id="botpWelcomeOwner" rows="3"></textarea></div>
+            <div class="form-row"><label>🏠 ترحيب صاحب الروم</label><textarea id="botpWelcomeRoomOwner" rows="3"></textarea></div>
+            <div class="form-row"><label>🛡️ ترحيب المشرفين</label><textarea id="botpWelcomeAdmin" rows="3"></textarea></div>
+            <div class="form-row"><label>🧑‍💼 ترحيب الإداريين</label><textarea id="botpWelcomeManager" rows="3"></textarea></div>
+            <div class="form-row"><label>⭐ ترحيب VIP</label><textarea id="botpWelcomeVip" rows="3"></textarea></div>
+            <div class="form-row"><label>👤 ترحيب اللاعبين العاديين <small>(عدة أسطر = عشوائي)</small></label><textarea id="botpWelcomePublic" rows="5"></textarea></div>
+          </div>
+          <h3 style="margin:18px 0 10px">👋 رسائل الوداع عند الخروج</h3>
+          <div class="form-grid-2">
+            <div class="form-row"><label>👑 وداع المالك</label><textarea id="botpFarewellOwner" rows="3"></textarea></div>
+            <div class="form-row"><label>🏠 وداع صاحب الروم</label><textarea id="botpFarewellRoomOwner" rows="3"></textarea></div>
+            <div class="form-row"><label>🛡️ وداع المشرفين</label><textarea id="botpFarewellAdmin" rows="3"></textarea></div>
+            <div class="form-row"><label>🧑‍💼 وداع الإداريين</label><textarea id="botpFarewellManager" rows="3"></textarea></div>
+            <div class="form-row"><label>⭐ وداع VIP</label><textarea id="botpFarewellVip" rows="3"></textarea></div>
+            <div class="form-row"><label>👤 وداع اللاعبين العاديين <small>(عدة أسطر = عشوائي)</small></label><textarea id="botpFarewellPublic" rows="5"></textarea></div>
+          </div>
+        </div>
+
+        <!-- (5) الرتب والأعضاء -->
+        <div class="bot-pane" data-botp="roles" id="botpPaneRoles">
+          <p class="section-desc">حدّد من يكون <strong>إداري</strong> ومن يكون <strong>مشرف</strong> ومن يكون <strong>VIP</strong> لهذا البوت (افصل الأسماء بفاصلة أو سطر جديد). المالك هو صاحب الحساب دائماً ولا يحتاج إضافة. بعد ضبط الأعضاء، اختر صلاحيات رتبة «إداري»: كل الصلاحيات أو أوامر محددة فقط.</p>
+          <div class="form-grid-3">
+            <div class="form-row"><label>🧑‍💼 الإداريون <small>أسماء اللاعبين</small></label><textarea id="botpManagers" rows="4" placeholder="مثال: Ahmed, Salma"></textarea></div>
+            <div class="form-row"><label>🛡️ المشرفون</label><textarea id="botpAdmins" rows="4" placeholder="AmjedKd"></textarea></div>
+            <div class="form-row"><label>⭐ أعضاء VIP</label><textarea id="botpVips" rows="4" placeholder="اسم1، اسم2"></textarea></div>
+          </div>
+          <div class="form-row">
+            <label>صلاحيات رتبة «إداري» <small>الإداري يستطيع الوصول للأوامر المحددة فقط (ما عدا إيقاف/مساعدة)</small></label>
+            <div class="role-checks" id="botpManagerPerms"></div>
+          </div>
+          <div class="hint-box">👑 المالك: كل الأوامر دائماً · 🛡️ المشرفون: كل الأوامر عدا تعيين الإداريين/المشرفين · 🧑‍💼 الإداري: حسب الصلاحيات المختارة أعلاه · ⭐ VIP: الأوامر والانتقالات المتاحة لـ VIP · 👤 اللاعبون: الأوامر العامة فقط.</div>
+        </div>
+
+        <!-- (6) الرقصات والصلاحيات -->
+        <div class="bot-pane" data-botp="dances" id="botpPaneDances">
+          <p class="section-desc">رقصات هذا البوت (الافتراضية 417 + رقصاتك المسمّاة). فعّل/عطّل أي رقصة أو حدّد لمن هي بعلامات الصح. ابحث برقم الرقصة أو اسمها.</p>
+          <div class="form-row"><label>بحث بالرقم أو الاسم</label><input type="text" id="botpDanceSearch" placeholder="مثال: 12 أو ماكارينا" /></div>
+          <div class="field-help" id="botpDanceCount"></div>
+          <div id="botpDanceList" class="bot-cmd-list"></div>
+        </div>
+
+        <div class="form-actions" style="margin-top:16px">
+          <button type="button" class="btn btn-primary btn-lg" id="btnBotpSave">💾 حفظ وتطبيق كل التعديلات على هذا البوت</button>
+          <span class="field-help" id="botpDirtyHint"></span>
+        </div>
       </div>
     </section>
 

@@ -18,6 +18,11 @@ window.DEFAULT_CONFIG = {
     "botAdmins": [
       "AmjedKd"
     ],
+    "managers": [],
+    "managerPerms": {
+      "all": true,
+      "perms": []
+    },
     "vipUsers": [],
     "autoRestart": true,
     "welcomeOnJoin": true,
@@ -43,6 +48,11 @@ window.DEFAULT_CONFIG = {
         "enabled": true,
         "actorEmoteId": "emote-slap",
         "victimEmoteId": "emote-deathdrop"
+      },
+      "take": {
+        "words": "خذ، خذوا، ودي، اودي، نقل، انقل، take, move",
+        "access": "public",
+        "enabled": true
       }
     },
     "stopWords": "توقف، stop، 0، وقف، ايقاف، إيقاف، كفو، خلاص، اوقف، اوقف الرقصة، فقوت، halt، cancel",
@@ -53,11 +63,13 @@ window.DEFAULT_CONFIG = {
     "welcomeOwner": "👑 أهلاً بعزيزنا المالك {name} — نورت الروم! ✨\n👑 مالكنا الغالي {name} وصل! الروم صار أحلى 🎉",
     "welcomeRoomOwner": "🏠 أهلاً بصاحب الروم {name} — تشرفنا بوجودك! ✨\n🏠 نورت الروم يا {name} يا صاحب المكان 👑",
     "welcomeAdmin": "🛡️ أهلاً بالمشرف {name} — الروم في أمان بوجودك ✅\n🛡️ نورت يا مشرفنا {name} 🌟",
+    "welcomeManager": "🧑‍💼 أهلاً بالإداري {name} — نورت الروم وبإدارتك نرتقي ✨\n🧑‍💼 حيّاك الله يا {name} يا إداريّنا الغالي 🌟",
     "welcomeVip": "⭐ أهلاً بالـ VIP {name} — وجودك يزيّن الروم 💎\n⭐ نورت الروم يا {name} يا مميزنا الغالي ✨",
     "welcomePublic": "👋 أهلاً وسهلاً {name}! نورت الروم 🎉\n🌸 حيّاك الله {name}! اتمنى لك وقتاً ممتعاً هنا ✨\n🎈 يا هلا بالغالي {name}! الروم صار أحلى بوجودك 💫\n🤗 أهلاً {name}! اكتب «اوامر» لتشوف كل الأوامر 📋\n🌟 منوّرنا يا {name}! استمتع بوقتك معنا 💖\n🎊 مرحباً {name}! سعيدين بانضمامك للروم 🥳",
     "farewellOwner": "👑 إلى اللقاء يا مالكنا {name} — ننتظر رجعتك بفارغ الصبر 💫\n👑 وداعاً {name}، الروم منوّر بوجودك ونراك قريباً 🌟",
     "farewellRoomOwner": "🏠 مع السلامة يا صاحب الروم {name} — نورتنا وبانتظارك ✨\n🏠 إلى اللقاء {name}، شرفنا حضورك 👑",
     "farewellAdmin": "🛡️ مع السلامة يا مشرفنا {name} — شكراً لجهدك 🌟\n🛡️ إلى اللقاء {name}، الروم ينتظر رجعتك ✅",
+    "farewellManager": "🧑‍💼 مع السلامة يا إداريّنا {name} — ننتظر رجعتك ✨\n🧑‍💼 إلى اللقاء {name}، شكراً لكل ما تقدّمه 🌟",
     "farewellVip": "⭐ مع السلامة يا {name} يا مميزنا — نراك قريباً 💎\n⭐ إلى اللقاء {name}، وجودك كان يزيّن الروم ✨",
     "farewellPublic": "👋 مع السلامة {name}! نورتنا ونتمنى نشوفك قريباً 💫\n🌸 إلى اللقاء {name}! كانت سعيدة بوجودك ✨\n🎈 وداعاً {name}، لا تطوّل الغيبة علينا 🤗\n💖 مع السلامة يا {name}! بالتوفيق وين ما تروح 🌟\n👋 نشوفك على خير {name}! الروم ينور برجعتك 🎉"
   },

@@ -872,22 +872,36 @@
     if (!Array.isArray(bots)) return;
     cachedBots = bots;
     const cnt = $('#navBotCount'); if (cnt) cnt.textContent = String(bots.length);
+    // تعبئة قائمة اختيار البوت في تبويب «إرسال رسالة للروم»
+    const sel = $('#broadcastBot');
+    if (sel) {
+      const prev = sel.value || 'main';
+      sel.innerHTML = bots.map(function (b) {
+        const st = b.connected ? '🟢' : (b.running ? '🟡' : '⚪');
+        return '<option value="' + esc(b.id) + '">' + (b.isMain ? '👑 ' : '🤖 ') + esc(b.name || b.id) + ' ' + st + (b.isMain ? ' (الرئيسي)' : '') + '</option>';
+      }).join('') || '<option value="main">👑 البوت الرئيسي</option>';
+      sel.value = bots.some(function (b) { return String(b.id) === prev; }) ? prev : 'main';
+    }
     const box = $('#botListBox'); if (!box) return;
     box.innerHTML = bots.map(function (b) {
       const pill = b.connected ? '<span class="badge badge-green">🟢 متصل</span>' : (b.running ? '<span class="badge">🟡 جاري الاتصال</span>' : '<span class="badge">⚪ متوقف</span>');
       const id = esc(b.id || '');
       return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px;margin-bottom:8px;border:1px solid rgba(255,255,255,.14);border-radius:12px">' +
-        '<div style="min-width:170px"><strong>' + (b.isMain ? '👑 ' : '🤖 ') + esc(b.name || b.id) + '</strong>' +
-        '<div class="field-help">ID: ' + id + ' · Room: ' + esc(b.roomId || '—') + ' · Token: ' + esc(b.tokenPreview || '—') + '</div></div>' +
+        '<div style="min-width:170px"><strong>' + (b.isMain ? '👑 ' : '🤖 ') + esc(b.name || b.id) + (b.customConfig ? ' <span class="badge">إعدادات خاصة</span>' : '') + '</strong>' +
+        '<div class="field-help">ID: ' + id + ' · Room: ' + esc(b.roomId || '—') + ' · Token: ' + esc(b.tokenPreview || '—') + ' · AutoStart: ' + (b.autoStart === false ? 'لا' : 'نعم') + '</div></div>' +
         pill +
         (b.error ? '<span class="field-help" style="color:#ff8b8b">' + esc(String(b.error).slice(0, 90)) + '</span>' : '') +
         '<span style="flex:1"></span>' +
+        '<button class="btn btn-soft btn-sm" data-open-bot="' + id + '">⚙️ فتح البوت</button>' +
         '<button class="btn btn-primary btn-sm" data-bot-ctrl="' + id + '" data-act="start">▶ تشغيل</button>' +
         '<button class="btn btn-soft btn-sm" data-bot-ctrl="' + id + '" data-act="restart">🔄 إعادة</button>' +
         '<button class="btn btn-danger btn-sm" data-bot-ctrl="' + id + '" data-act="stop">■ إيقاف</button>' +
         (b.isMain ? '' : '<button class="btn btn-ghost btn-sm" data-bot-ctrl="' + id + '" data-act="delete">🗑 حذف</button>') +
         '</div>';
     }).join('');
+    $$('[data-open-bot]', box).forEach(function (btn) {
+      btn.addEventListener('click', function () { openBotPanel(btn.dataset.openBot); });
+    });
     $$('[data-bot-ctrl]', box).forEach(function (btn) {
       btn.addEventListener('click', async function () {
         const id = btn.dataset.botCtrl, act = btn.dataset.act;
@@ -897,11 +911,13 @@
           const r = await api('/api/bots/control', { id: id, action: act });
           if (r && r.bots) renderBotList(r.bots);
           if (r && r.state) applyLiveState(r.state);
+          if (act === 'delete' && botPanel.id === id) closeBotPanel();
           toast('✅ تم ' + (act === 'start' ? 'تشغيل' : act === 'stop' ? 'إيقاف' : act === 'restart' ? 'إعادة تشغيل' : 'حذف') + ' البوت', false);
         } catch (e) { toast(e.message, true); }
         finally { btn.disabled = false; }
       });
     });
+    setBotPanelBadge();
   }
 
   function initMultiBotUI() {
@@ -933,8 +949,520 @@
         prompt('ضع هذه القيمة في متغير البيئة HIGHRISE_BOTS على Render لتبقى البوتات دائماً:', 'HIGHRISE_BOTS=' + val);
       } catch (e) { toast(e.message, true); }
     });
+
+    // ===== لوحة البوت الفردية =====
+    const tabs = $('#botPanelTabs');
+    if (tabs) $$('.bot-tab', tabs).forEach(function (b) {
+      b.addEventListener('click', function () { switchBotPanelTab(b.dataset.botp); });
+    });
+    const btnReload = $('#btnBotpReload');
+    if (btnReload) btnReload.addEventListener('click', async function () {
+      if (!botPanel.id) return;
+      try { await reloadBotPanel(false); toast('✅ أُعيد تحميل بيانات البوت'); } catch (e) { toast(e.message, true); }
+    });
+    const btnClose = $('#btnBotpClose');
+    if (btnClose) btnClose.addEventListener('click', closeBotPanel);
+    const btnSave = $('#btnBotpSave');
+    if (btnSave) btnSave.addEventListener('click', saveBotPanel);
+    const btnAddDest = $('#btnBotpAddDest');
+    if (btnAddDest) btnAddDest.addEventListener('click', addBotDestination);
+    const cmdSearch = $('#botpCmdSearch');
+    if (cmdSearch) cmdSearch.addEventListener('input', renderBotCommands);
+    const cmdFilter = $('#botpCmdFilter');
+    if (cmdFilter) cmdFilter.addEventListener('change', renderBotCommands);
+    const dSearch = $('#botpDanceSearch');
+    if (dSearch) dSearch.addEventListener('input', function () { botDanceLimit = 60; renderBotDances(); });
+    const panelCard = $('#botPanelCard');
+    if (panelCard) {
+      const onEdit = function (ev) {
+        if (ev.target.closest('#botpCmdList, #botpDestList, #botpDanceList, #botpManagerPerms')) return;
+        markBotDirty();
+      };
+      panelCard.addEventListener('input', onEdit);
+      panelCard.addEventListener('change', onEdit);
+    }
   }
 
+  /* ============ لوحة البوت الفردية: كل ما يخص بوتاً واحداً (الرئيسي أو أي بوت إضافي) ============ */
+  const botPanel = { id: null, data: null, cfg: null };
+  let botDanceLimit = 60;
+  const ROLE_DEFS = [
+    { id: 'owner', label: '👑 المالك' },
+    { id: 'manager', label: '🧑‍💼 إداري' },
+    { id: 'moderator', label: '🛡️ المشرفين' },
+    { id: 'vip', label: '⭐ VIP' },
+    { id: 'public', label: '👤 اللاعبين العاديين' }
+  ];
+  const ACTION_LABELS_CLIENT = { fetch: '🤲 جلب لاعب', 'return': '↩️ إرجاع لاعب', hit: '👋 ضرب لاعب', take: '🚚 خذ (نقل لاعب إلى لاعب)' };
+  const ACTION_DESCS_CLIENT = {
+    fetch: 'جلب <الاسم> — ينقل الشخص إلى مكانك بالضبط (نفس x/y/z والاتجاه)',
+    'return': 'ارجاع أو ارجاع <الاسم> — يرجع اللاعب إلى موقعه الأصلي قبل الجلب/الخذ',
+    hit: 'ضرب <الاسم> — الضارب يسوي emote-slap في مكانه والهدف يسوي emote-deathdrop',
+    take: 'خذ <اسم1> إلى <اسم2> — ينقل الشخص الأول إلى مكان الشخص الثاني بالضبط'
+  };
+  const MANAGER_PERM_DEFS = [
+    { id: 'all', label: '⭐ كل الصلاحيات (كل الأوامر)' },
+    { id: 'dances', label: '💃 الرقصات' },
+    { id: 'teleports', label: '📍 الانتقالات' },
+    { id: 'custom', label: '💬 الأوامر المخصصة' },
+    { id: 'movement', label: '⬆️⬇️ فوق/تحت' },
+    { id: 'danceList', label: '📜 قائمة الرقصات' },
+    { id: 'fetch', label: '🤲 جلب' },
+    { id: 'return', label: '↩️ إرجاع' },
+    { id: 'hit', label: '👋 ضرب' },
+    { id: 'take', label: '🚚 خذ' },
+    { id: 'admin', label: '🛡️ أوامر الإدارة (اضف/ازل مشرف وVIP واداري وانتقالات...)' }
+  ];
+
+  function normRoleList(list) {
+    const out = [];
+    (Array.isArray(list) ? list : [list]).forEach(function (r) {
+      const s = normalize(r);
+      let id = '';
+      if (s === 'owner' || s === 'المالك') id = 'owner';
+      else if (s === 'manager' || s === 'اداري') id = 'manager';
+      else if (s === 'moderator' || s === 'admin' || s === 'مشرف' || s === 'المشرفين') id = 'moderator';
+      else if (s === 'vip' || s === 'مميز') id = 'vip';
+      else if (s === 'public' || s === 'عام' || s === 'everyone' || s === 'all' || s === '') id = 'public';
+      if (id && out.indexOf(id) === -1) out.push(id);
+    });
+    if (!out.length) return ['public'];
+    if (out.indexOf('public') !== -1) return ['public'];
+    return out;
+  }
+  function rolesOfItem(item) {
+    if (!item) return ['public'];
+    if (Array.isArray(item.roles) && item.roles.length) return normRoleList(item.roles);
+    return normRoleList([item.access || 'public']);
+  }
+  function accessOfRoles(roles) {
+    const r = normRoleList(roles);
+    if (r.indexOf('public') !== -1) return 'public';
+    if (r.length === 1) {
+      if (r[0] === 'owner') return 'owner';
+      if (r[0] === 'vip') return 'vip';
+      if (r[0] === 'moderator') return 'admin';
+    }
+    return 'vip';
+  }
+  function roleChecksHtml(roles) {
+    const sel = normRoleList(roles);
+    return ROLE_DEFS.map(function (r) {
+      const on = sel.indexOf(r.id) !== -1;
+      return '<label class="role-check' + (on ? ' on' : '') + '"><input type="checkbox" value="' + r.id + '"' + (on ? ' checked' : '') + ' /><span>' + r.label + '</span></label>';
+    }).join('');
+  }
+  function readRolesFrom(container) {
+    if (!container) return ['public'];
+    const vals = $$('input[type="checkbox"]:checked', container).map(function (c) { return c.value; });
+    return normRoleList(vals);
+  }
+  function wireRoleChecks(container, onChange) {
+    if (!container) return;
+    const all = $$('input[type="checkbox"]', container);
+    all.forEach(function (chk) {
+      chk.addEventListener('change', function () {
+        if (chk.value === 'public' && chk.checked) all.forEach(function (o) { if (o !== chk) o.checked = false; });
+        else if (chk.value !== 'public' && chk.checked) all.forEach(function (o) { if (o.value === 'public') o.checked = false; });
+        all.forEach(function (o) { const lb = o.closest('.role-check'); if (lb) lb.classList.toggle('on', o.checked); });
+        if (onChange) onChange(readRolesFrom(container));
+      });
+    });
+  }
+  function splitNames(v) {
+    const out = [], seen = {};
+    String(v || '').split(/[\n,،;]+/).forEach(function (x) {
+      const n = x.trim().replace(/^[@#]/, '');
+      if (!n) return;
+      const k = n.toLowerCase();
+      if (seen[k]) return;
+      seen[k] = 1; out.push(n);
+    });
+    return out;
+  }
+  function ensureCfgShape(cfg) {
+    cfg.bot = cfg.bot || {}; cfg.settings = cfg.settings || {}; cfg.movement = cfg.movement || {};
+    cfg.dances = Array.isArray(cfg.dances) ? cfg.dances : [];
+    cfg.destinations = Array.isArray(cfg.destinations) ? cfg.destinations : [];
+    cfg.customCommands = Array.isArray(cfg.customCommands) ? cfg.customCommands : [];
+    cfg.settings.actionCommands = cfg.settings.actionCommands || {};
+    ['fetch', 'return', 'hit', 'take'].forEach(function (k) {
+      if (!cfg.settings.actionCommands[k]) cfg.settings.actionCommands[k] = { words: '', access: 'public', enabled: true };
+    });
+    cfg.settings.managers = Array.isArray(cfg.settings.managers) ? cfg.settings.managers : [];
+    cfg.settings.botAdmins = Array.isArray(cfg.settings.botAdmins) ? cfg.settings.botAdmins : [];
+    cfg.settings.vipUsers = Array.isArray(cfg.settings.vipUsers) ? cfg.settings.vipUsers : [];
+    if (!cfg.settings.managerPerms || typeof cfg.settings.managerPerms !== 'object') cfg.settings.managerPerms = { all: true, perms: [] };
+    return cfg;
+  }
+  function markBotDirty() { const el = $('#botpDirtyHint'); if (el) el.textContent = '● تغييرات غير محفوظة — اضغط «حفظ وتطبيق»'; }
+  function switchBotPanelTab(tab) {
+    const card = $('#botPanelCard'); if (!card) return;
+    $$('.bot-tab', card).forEach(function (b) { b.classList.toggle('active', b.dataset.botp === tab); });
+    $$('.bot-pane', card).forEach(function (p) { p.classList.toggle('active', p.dataset.botp === tab); });
+  }
+  function setBotPanelBadge() {
+    const el = $('#botPanelBadge'); if (!el) return;
+    if (!botPanel.id) { el.innerHTML = ''; return; }
+    const b = cachedBots.find(function (x) { return String(x.id) === String(botPanel.id); });
+    if (!b) { el.innerHTML = ''; return; }
+    el.innerHTML = b.connected ? '<span class="badge badge-green">🟢 متصل</span>' : (b.running ? '<span class="badge">🟡 جاري الاتصال</span>' : '<span class="badge">⚪ متوقف</span>');
+  }
+  function closeBotPanel() {
+    const card = $('#botPanelCard'); if (card) card.hidden = true;
+    botPanel.id = null; botPanel.data = null; botPanel.cfg = null;
+  }
+  async function openBotPanel(id) {
+    try {
+      botPanel.id = id;
+      await reloadBotPanel(false);
+      const r = botPanel.data;
+      const card = $('#botPanelCard'); if (!card) return;
+      card.hidden = false;
+      $('#botPanelTitle').textContent = (r.isMain ? '👑 لوحة البوت الرئيسي — ' : '🤖 لوحة البوت — ') + (r.name || id);
+      $('#botPanelDesc').textContent = r.isMain
+        ? 'هذه كل إعدادات البوت الرئيسي: الإعدادات والمنافذ، الأوامر، الانتقالات، الترحيبات والوداع، الرتب والأعضاء، والرقصات والصلاحيات. أي تعديل هنا يُحفظ على الرئيسي ويُطبَّق فوراً.'
+        : 'هذه كل الإعدادات الخاصة بالبوت «' + (r.name || id) + '» وحده: الإعدادات والمنافذ، الأوامر، الانتقالات، الترحيبات والوداع، الرتب والأعضاء، والرقصات والصلاحيات. تعديله لا يؤثر على باقي البوتات.';
+      switchBotPanelTab('settings');
+      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) { toast('❌ ' + e.message, true); }
+  }
+  async function reloadBotPanel(silent) {
+    if (!botPanel.id) return;
+    const r = await api('/api/bots/config?id=' + encodeURIComponent(botPanel.id));
+    if (!r || !r.ok) throw new Error((r && r.error) || 'تعذّر تحميل إعدادات البوت');
+    botPanel.data = r;
+    botPanel.cfg = ensureCfgShape(clone(r.config || {}));
+    const isMain = !!r.isMain;
+    const stEl = $('#botpAutoStart');
+    if (stEl) { stEl.checked = isMain ? true : (r.autoStart !== false); stEl.disabled = isMain; }
+    const hint = $('#botpTokenHint');
+    if (hint) hint.textContent = r.tokenPreview ? ('التوكن الحالي: ' + r.tokenPreview + ' — اتركه فارغاً للإبقاء عليه') : 'اتركه فارغاً للإبقاء على التوكن الحالي';
+    fillBotPanelForm();
+    renderBotPanelAll();
+    setBotPanelBadge();
+    if (!silent) { const d = $('#botpDirtyHint'); if (d) d.textContent = ''; }
+  }
+  function fillBotPanelForm() {
+    const r = botPanel.data, cfg = botPanel.cfg, st = cfg.settings, mv = cfg.movement, bt = cfg.bot;
+    const set = function (sel, val) { const el = $(sel); if (el) el.value = val == null ? '' : val; };
+    const chk = function (sel, val) { const el = $(sel); if (el) el.checked = !!val; };
+    set('#botpName', r.name || bt.name || '');
+    set('#botpRoom', r.isMain ? (bt.roomId || r.roomId || '') : (r.roomId || ''));
+    set('#botpToken', '');
+    set('#botpPrefix', st.prefix || '');
+    set('#botpReplyMode', ['smart', 'whisper', 'room', 'off'].indexOf(st.replyMode) !== -1 ? st.replyMode : 'smart');
+    set('#botpCooldown', Number(st.cooldownMs) || 0);
+    set('#botpHelpTitle', bt.helpTitle || '');
+    set('#botpHelpWords', st.helpWords || '');
+    set('#botpStopWords', st.stopWords || '');
+    set('#botpDanceListWords', st.danceListWords || '');
+    set('#botpUpWords', mv.upWords || '');
+    set('#botpDownWords', mv.downWords || '');
+    set('#botpUpReply', mv.upReply || '');
+    set('#botpDownReply', mv.downReply || '');
+    set('#botpStepY', mv.stepY != null ? mv.stepY : 2);
+    chk('#botpMoveEnabled', mv.enabled !== false);
+    chk('#botpMoveRelative', mv.relative !== false);
+    chk('#botpIgnoreWhispers', st.ignoreWhispers === true);
+    chk('#botpLogPayloads', st.logPayloads === true);
+    const mr = $('#botpMoveRoles');
+    if (mr) { mr.innerHTML = roleChecksHtml(rolesOfItem({ roles: mv.roles, access: mv.access || 'public' })); wireRoleChecks(mr); }
+    chk('#botpWelcomeOn', st.welcomeOnJoin !== false);
+    chk('#botpWelcomeWhisper', st.welcomeWhisper === true);
+    chk('#botpFarewellOn', st.farewellOnLeave !== false);
+    set('#botpLegacyWelcome', bt.welcomeMessage || '');
+    ['Owner', 'RoomOwner', 'Admin', 'Manager', 'Vip', 'Public'].forEach(function (k) {
+      set('#botpWelcome' + k, st['welcome' + k] || '');
+      set('#botpFarewell' + k, st['farewell' + k] || '');
+    });
+    set('#botpManagers', (st.managers || []).join('\n'));
+    set('#botpAdmins', (st.botAdmins || []).join('\n'));
+    set('#botpVips', (st.vipUsers || []).join('\n'));
+    renderManagerPerms();
+  }
+  function renderManagerPerms() {
+    const box = $('#botpManagerPerms'); if (!box) return;
+    const mp = botPanel.cfg.settings.managerPerms || { all: true, perms: [] };
+    const perms = Array.isArray(mp.perms) ? mp.perms : [];
+    const allOn = mp.all !== false || perms.indexOf('all') !== -1;
+    box.innerHTML = MANAGER_PERM_DEFS.map(function (p) {
+      const on = allOn || perms.indexOf(p.id) !== -1;
+      return '<label class="role-check' + (on ? ' on' : '') + '"><input type="checkbox" value="' + p.id + '"' + (on ? ' checked' : '') + ' /><span>' + p.label + '</span></label>';
+    }).join('');
+    const all = $$('input[type="checkbox"]', box);
+    all.forEach(function (chk) {
+      chk.addEventListener('change', function () {
+        if (chk.value === 'all') all.forEach(function (o) { o.checked = chk.checked; });
+        else all.forEach(function (o) { if (o.value === 'all') o.checked = all.every(function (x) { return x.value === 'all' || x.checked; }); });
+        all.forEach(function (o) { const lb = o.closest('.role-check'); if (lb) lb.classList.toggle('on', o.checked); });
+        markBotDirty();
+      });
+    });
+  }
+  function readManagerPerms() {
+    const box = $('#botpManagerPerms'); if (!box) return { all: true, perms: [] };
+    const vals = $$('input[type="checkbox"]:checked', box).map(function (c) { return c.value; });
+    if (vals.indexOf('all') !== -1) return { all: true, perms: [] };
+    return { all: false, perms: vals.filter(function (v) { return v !== 'all'; }) };
+  }
+  function applyBotPanelStatic() {
+    const cfg = botPanel.cfg;
+    const val = function (sel) { const el = $(sel); return el ? el.value.trim() : ''; };
+    const chk = function (sel) { const el = $(sel); return !!(el && el.checked); };
+    cfg.settings.prefix = val('#botpPrefix');
+    cfg.settings.replyMode = val('#botpReplyMode') || 'smart';
+    cfg.settings.cooldownMs = Math.max(0, Math.min(1500, Number(val('#botpCooldown')) || 0));
+    cfg.bot.helpTitle = val('#botpHelpTitle');
+    cfg.settings.helpWords = val('#botpHelpWords');
+    cfg.settings.stopWords = val('#botpStopWords');
+    cfg.settings.danceListWords = val('#botpDanceListWords');
+    cfg.movement.upWords = val('#botpUpWords');
+    cfg.movement.downWords = val('#botpDownWords');
+    cfg.movement.upReply = val('#botpUpReply');
+    cfg.movement.downReply = val('#botpDownReply');
+    const sy = Number(val('#botpStepY')); cfg.movement.stepY = isFinite(sy) && sy > 0 ? sy : 2;
+    cfg.movement.enabled = chk('#botpMoveEnabled');
+    cfg.movement.relative = chk('#botpMoveRelative');
+    const mr = readRolesFrom($('#botpMoveRoles'));
+    cfg.movement.roles = mr; cfg.movement.access = accessOfRoles(mr);
+    cfg.settings.ignoreWhispers = chk('#botpIgnoreWhispers');
+    cfg.settings.logPayloads = chk('#botpLogPayloads');
+    cfg.settings.welcomeOnJoin = chk('#botpWelcomeOn');
+    cfg.settings.welcomeWhisper = chk('#botpWelcomeWhisper');
+    cfg.settings.farewellOnLeave = chk('#botpFarewellOn');
+    const legacy = $('#botpLegacyWelcome');
+    if (legacy) cfg.bot.welcomeMessage = legacy.value;
+    ['Owner', 'RoomOwner', 'Admin', 'Manager', 'Vip', 'Public'].forEach(function (k) {
+      const w = $('#botpWelcome' + k); if (w) cfg.settings['welcome' + k] = w.value;
+      const f = $('#botpFarewell' + k); if (f) cfg.settings['farewell' + k] = f.value;
+    });
+    cfg.settings.managers = splitNames($('#botpManagers') ? $('#botpManagers').value : '');
+    cfg.settings.botAdmins = splitNames($('#botpAdmins') ? $('#botpAdmins').value : '');
+    cfg.settings.vipUsers = splitNames($('#botpVips') ? $('#botpVips').value : '');
+    cfg.settings.managerPerms = readManagerPerms();
+    const nm = val('#botpName'); if (nm) cfg.bot.name = nm;
+  }
+  async function saveBotPanel() {
+    if (!botPanel.id || !botPanel.cfg) { toast('افتح بوتاً أولاً', true); return; }
+    const btn = $('#btnBotpSave'); if (btn) btn.disabled = true;
+    try {
+      applyBotPanelStatic();
+      const cfg = clone(botPanel.cfg);
+      const id = botPanel.id;
+      const name = (($('#botpName') ? $('#botpName').value.trim() : '') || botPanel.data.name || id);
+      const room = ($('#botpRoom') ? $('#botpRoom').value.trim() : '');
+      const tok = ($('#botpToken') ? $('#botpToken').value.trim() : '');
+      let last = null;
+      if (id === 'main') {
+        if (room) cfg.bot.roomId = room;
+        if (tok) cfg.bot.token = tok;
+        last = await api('/api/bots/config', { id: 'main', config: cfg });
+        if (!last || !last.ok) throw new Error((last && last.error) || 'تعذّر حفظ إعدادات البوت الرئيسي');
+      } else {
+        last = await api('/api/bots/config', { id: id, name: name, config: cfg });
+        if (!last || !last.ok) throw new Error((last && last.error) || 'تعذّر حفظ إعدادات البوت');
+        const patch = { id: id };
+        let needUpdate = false;
+        if (name !== (botPanel.data.name || '')) { patch.name = name; needUpdate = true; }
+        if (room && room !== (botPanel.data.roomId || '')) { patch.roomId = room; needUpdate = true; }
+        if (tok) { patch.token = tok; needUpdate = true; }
+        const auto = $('#botpAutoStart') ? $('#botpAutoStart').checked : true;
+        if (auto !== (botPanel.data.autoStart !== false)) { patch.autoStart = auto; needUpdate = true; }
+        if (needUpdate) {
+          const u = await api('/api/bots/update', patch);
+          if (!u || !u.ok) throw new Error((u && u.error) || 'حُفظت الإعدادات لكن تعذّر تحديث بيانات البوت');
+          if (u.bots) renderBotList(u.bots);
+          if (u.state) applyLiveState(u.state);
+        }
+      }
+      if (last.bots) renderBotList(last.bots);
+      if (last.state) applyLiveState(last.state);
+      toast('✅ حُفظت كل تعديلات البوت «' + name + '» وطُبّقت فوراً');
+      await reloadBotPanel(true);
+      const d = $('#botpDirtyHint'); if (d) d.textContent = '✓ محفوظ ومطبَّق';
+      if (id === 'main') await reloadServerConfig(true);
+    } catch (e) { toast('❌ ' + e.message, true); }
+    finally { if (btn) btn.disabled = false; }
+  }
+
+  function renderBotPanelAll() {
+    renderBotCommands();
+    renderBotDestinations();
+    renderBotDances();
+  }
+
+  function renderBotCommands() {
+    const box = $('#botpCmdList'); if (!box || !botPanel.cfg) return;
+    const cfg = botPanel.cfg;
+    const q = normalize($('#botpCmdSearch') ? $('#botpCmdSearch').value : '');
+    const qRev = Array.from(q).reverse().join('');
+    const filter = $('#botpCmdFilter') ? $('#botpCmdFilter').value : 'all';
+    let items = [];
+    if (filter === 'all' || filter === 'system') {
+      ['fetch', 'return', 'hit', 'take'].forEach(function (k) {
+        if (!cfg.settings.actionCommands[k]) cfg.settings.actionCommands[k] = { words: '', access: 'public', enabled: true };
+        items.push({ type: 'action', key: k, ref: cfg.settings.actionCommands[k] });
+      });
+    }
+    if (filter === 'all' || filter === 'custom') {
+      (cfg.customCommands || []).forEach(function (c, i) { items.push({ type: 'custom', idx: i, ref: c }); });
+    }
+    if (filter === 'all' || filter === 'dest') {
+      (cfg.destinations || []).forEach(function (d, i) { items.push({ type: 'dest', idx: i, ref: d }); });
+    }
+    items = items.filter(function (it) {
+      if (!q) return true;
+      const title = it.type === 'action' ? (ACTION_LABELS_CLIENT[it.key] || it.key) : (it.ref.name || '');
+      const hay = normalize(title + ' ' + (it.ref.words || '') + ' ' + it.type + ' ' + (it.ref.emoteId || ''));
+      return hay.indexOf(q) !== -1 || hay.indexOf(qRev) !== -1;
+    });
+    const cntEl = $('#botpCmdCount'); if (cntEl) cntEl.textContent = items.length + ' أمر معروض';
+    if (!items.length) { box.innerHTML = '<div class="bot-muted-note">لا توجد أوامر مطابقة للبحث.</div>'; return; }
+    box.innerHTML = items.map(function (it, n) {
+      const r = it.ref, roles = rolesOfItem(r), t = it.type;
+      let title = '', badge = '', desc = '', extraField = '<div></div>';
+      if (t === 'action') { title = ACTION_LABELS_CLIENT[it.key] || it.key; badge = 'إجراء'; desc = ACTION_DESCS_CLIENT[it.key] || ''; }
+      else if (t === 'custom') {
+        title = '💬 ' + (r.name || 'أمر مخصص'); badge = 'مخصص'; desc = 'أمر مخصص برد نصي';
+        extraField = '<div class="form-row" style="margin:0"><label>الرد</label><input type="text" data-f="reply" value="' + esc(r.reply || '') + '" /></div>';
+      } else {
+        title = '📍 ' + (r.name || 'انتقال'); badge = 'انتقال'; desc = 'إحداثيات (' + [r.x, r.y, r.z].join(', ') + ')';
+      }
+      return '<div class="bot-cmd-row' + (r.enabled === false ? ' off' : '') + '" data-cmd-idx="' + n + '">' +
+        '<div class="bot-cmd-top"><strong>' + esc(title) + '</strong><span class="badge">' + badge + '</span>' +
+        (desc ? '<span class="field-help">' + esc(desc) + '</span>' : '') + '<span style="flex:1"></span>' +
+        '<label class="bot-check"><input type="checkbox" data-f="enabled"' + (r.enabled !== false ? ' checked' : '') + ' /> مفعّل</label></div>' +
+        '<div class="bot-cmd-fields">' +
+        (t === 'action' ? '' : '<div class="form-row" style="margin:0"><label>الاسم</label><input type="text" data-f="name" value="' + esc(r.name || '') + '" /></div>') +
+        '<div class="form-row" style="margin:0"><label>الكلمات (افصل بفاصلة)</label><input type="text" data-f="words" value="' + esc(r.words || '') + '" /></div>' +
+        extraField + '</div>' +
+        '<div class="bot-role-line"><small>لمن هذا الأمر؟</small><div class="role-checks" data-f="roles">' + roleChecksHtml(roles) + '</div></div>' +
+        '</div>';
+    }).join('');
+    $$('.bot-cmd-row', box).forEach(function (row) {
+      const it = items[Number(row.dataset.cmdIdx)]; if (!it) return;
+      const r = it.ref;
+      const en = $('input[data-f="enabled"]', row);
+      if (en) en.addEventListener('change', function () { r.enabled = en.checked; row.classList.toggle('off', !r.enabled); markBotDirty(); });
+      $$('input[type="text"]', row).forEach(function (inp) {
+        inp.addEventListener('input', function () {
+          const f = inp.dataset.f;
+          if (f === 'name') r.name = inp.value;
+          else if (f === 'words') r.words = inp.value;
+          else if (f === 'reply') r.reply = inp.value;
+          markBotDirty();
+        });
+      });
+      const rc = $('[data-f="roles"]', row);
+      if (rc) wireRoleChecks(rc, function (roles) { r.roles = roles; r.access = accessOfRoles(roles); markBotDirty(); });
+    });
+  }
+
+  function renderBotDestinations() {
+    const box = $('#botpDestList'); if (!box || !botPanel.cfg) return;
+    const cfg = botPanel.cfg;
+    if (!cfg.destinations.length) { box.innerHTML = '<div class="bot-muted-note">لا توجد انتقالات بعد — اضغط «إضافة انتقال جديد».</div>'; return; }
+    const FACINGS = ['FrontRight', 'FrontLeft', 'BackRight', 'BackLeft'];
+    box.innerHTML = cfg.destinations.map(function (d, i) {
+      const roles = rolesOfItem(d);
+      return '<div class="bot-cmd-row bot-dest-row' + (d.enabled === false ? ' off' : '') + '" data-dest-idx="' + i + '">' +
+        '<div class="bot-cmd-top"><strong>📍 ' + esc(d.name || 'انتقال') + '</strong>' +
+        '<span class="field-help">(' + esc([d.x, d.y, d.z].join(', ')) + ') · ' + esc(d.facing || 'FrontRight') + '</span><span style="flex:1"></span>' +
+        '<label class="bot-check"><input type="checkbox" data-f="enabled"' + (d.enabled !== false ? ' checked' : '') + ' /> مفعّل</label>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-dest-del="' + i + '">🗑 حذف</button></div>' +
+        '<div class="bot-cmd-fields">' +
+        '<div class="form-row" style="margin:0"><label>الاسم</label><input type="text" data-f="name" value="' + esc(d.name || '') + '" /></div>' +
+        '<div class="form-row" style="margin:0"><label>الكلمات (افصل بفاصلة)</label><input type="text" data-f="words" value="' + esc(d.words || '') + '" /></div>' +
+        '<div class="form-row" style="margin:0"><label>X</label><input type="number" step="0.1" data-f="x" value="' + esc(d.x != null ? d.x : 0) + '" /></div>' +
+        '<div class="form-row" style="margin:0"><label>Y</label><input type="number" step="0.1" data-f="y" value="' + esc(d.y != null ? d.y : 0) + '" /></div>' +
+        '<div class="form-row" style="margin:0"><label>Z</label><input type="number" step="0.1" data-f="z" value="' + esc(d.z != null ? d.z : 0) + '" /></div>' +
+        '<div class="form-row" style="margin:0"><label>الاتجاه</label><select data-f="facing">' + FACINGS.map(function (f) { return '<option value="' + f + '"' + ((d.facing || 'FrontRight') === f ? ' selected' : '') + '>' + f + '</option>'; }).join('') + '</select></div>' +
+        '</div>' +
+        '<div class="bot-role-line"><small>لمن هذا الانتقال؟</small><div class="role-checks" data-f="roles">' + roleChecksHtml(roles) + '</div></div>' +
+        '</div>';
+    }).join('');
+    $$('.bot-dest-row', box).forEach(function (row) {
+      const d = cfg.destinations[Number(row.dataset.destIdx)]; if (!d) return;
+      const en = $('input[data-f="enabled"]', row);
+      if (en) en.addEventListener('change', function () { d.enabled = en.checked; row.classList.toggle('off', !d.enabled); markBotDirty(); });
+      $$('input[type="text"], input[type="number"]', row).forEach(function (inp) {
+        inp.addEventListener('input', function () {
+          const f = inp.dataset.f;
+          if (f === 'name') d.name = inp.value;
+          else if (f === 'words') d.words = inp.value;
+          else if (f === 'x' || f === 'y' || f === 'z') d[f] = Number(inp.value) || 0;
+          markBotDirty();
+        });
+      });
+      const fs = $('select[data-f="facing"]', row);
+      if (fs) fs.addEventListener('change', function () { d.facing = fs.value; markBotDirty(); });
+      const rc = $('[data-f="roles"]', row);
+      if (rc) wireRoleChecks(rc, function (roles) { d.roles = roles; d.access = accessOfRoles(roles); markBotDirty(); });
+      const del = $('[data-dest-del]', row);
+      if (del) del.addEventListener('click', function () {
+        if (!confirm('حذف الانتقال «' + (d.name || '') + '» نهائياً؟')) return;
+        cfg.destinations.splice(Number(row.dataset.destIdx), 1);
+        markBotDirty(); renderBotDestinations(); renderBotCommands();
+      });
+    });
+  }
+  function addBotDestination() {
+    if (!botPanel.cfg) return;
+    botPanel.cfg.destinations.push({ id: uid('t'), name: 'انتقال جديد', words: 'انتقال جديد', x: 0, y: 0, z: 0, facing: 'FrontRight', access: 'public', roles: ['public'], enabled: true });
+    markBotDirty(); renderBotDestinations(); renderBotCommands();
+    const box = $('#botpDestList');
+    if (box && box.lastElementChild) box.lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  function renderBotDances() {
+    const box = $('#botpDanceList'); if (!box || !botPanel.cfg) return;
+    const cfg = botPanel.cfg;
+    const q = normalize($('#botpDanceSearch') ? $('#botpDanceSearch').value : '');
+    const qRev = Array.from(q).reverse().join('');
+    const items = [];
+    cfg.dances.forEach(function (d, i) {
+      if (q) {
+        const hay = normalize((d.words || '') + ' ' + (d.name || '') + ' ' + (d.emoteId || ''));
+        if (hay.indexOf(q) === -1 && hay.indexOf(qRev) === -1) return;
+      }
+      items.push({ d: d, i: i });
+    });
+    const cntEl = $('#botpDanceCount');
+    if (cntEl) cntEl.textContent = 'عرض ' + Math.min(items.length, botDanceLimit) + ' من ' + items.length + ' رقصة (إجمالي رقصات هذا البوت: ' + cfg.dances.length + ')';
+    const shown = items.slice(0, botDanceLimit);
+    if (!shown.length) { box.innerHTML = '<div class="bot-muted-note">لا توجد رقصات مطابقة للبحث.</div>'; return; }
+    box.innerHTML = shown.map(function (o) {
+      const d = o.d, roles = rolesOfItem(d);
+      const label = String(d.words || '').split(/[،,]/)[0].trim() || String(o.i + 1);
+      return '<div class="bot-cmd-row' + (d.enabled === false ? ' off' : '') + '" data-dance-idx="' + o.i + '">' +
+        '<div class="bot-cmd-top"><strong>🎵 ' + esc(label) + ' — ' + esc(d.name || '') + '</strong>' +
+        '<span class="badge">' + esc(d.emoteId || '') + '</span><span style="flex:1"></span>' +
+        '<label class="bot-check"><input type="checkbox" data-f="enabled"' + (d.enabled !== false ? ' checked' : '') + ' /> مفعّل</label></div>' +
+        '<div class="bot-cmd-fields">' +
+        '<div class="form-row" style="margin:0"><label>الاسم</label><input type="text" data-f="name" value="' + esc(d.name || '') + '" /></div>' +
+        '<div class="form-row" style="margin:0"><label>الكلمات (رقم الرقصة وكلمات إضافية)</label><input type="text" data-f="words" value="' + esc(d.words || '') + '" /></div>' +
+        '<div></div></div>' +
+        '<div class="bot-role-line"><small>من يستطيع استخدامها؟</small><div class="role-checks" data-f="roles">' + roleChecksHtml(roles) + '</div></div>' +
+        '</div>';
+    }).join('') + (items.length > shown.length ? '<div style="text-align:center;padding:8px"><button type="button" class="btn btn-soft" id="btnBotpDanceMore">عرض المزيد (' + (items.length - shown.length) + ' متبقٍ)</button></div>' : '');
+    $$('.bot-cmd-row', box).forEach(function (row) {
+      const d = cfg.dances[Number(row.dataset.danceIdx)]; if (!d) return;
+      const en = $('input[data-f="enabled"]', row);
+      if (en) en.addEventListener('change', function () { d.enabled = en.checked; row.classList.toggle('off', !d.enabled); markBotDirty(); });
+      $$('input[type="text"]', row).forEach(function (inp) {
+        inp.addEventListener('input', function () {
+          const f = inp.dataset.f;
+          if (f === 'name') d.name = inp.value;
+          else if (f === 'words') d.words = inp.value;
+          markBotDirty();
+        });
+      });
+      const rc = $('[data-f="roles"]', row);
+      if (rc) wireRoleChecks(rc, function (roles) { d.roles = roles; d.access = accessOfRoles(roles); markBotDirty(); });
+    });
+    const more = $('#btnBotpDanceMore', box);
+    if (more) more.addEventListener('click', function () { botDanceLimit += 120; renderBotDances(); });
+  }
   function renderAll() {
     bindInputs();
     renderDances();
@@ -952,12 +1480,14 @@
   let simDanceEmote = '';
   let simDancePeriod = 0;
   const simSavedDests = {};
+  let simPendingDest = null;
 
   function simChatInit() {
     const box = $('#simChat');
     box.innerHTML = '<div class="sim-msg"><span class="sys">أهلاً في المحاكي! اكتب أي أمر لترى ماذا سيفعل البوت 👇</span></div>';
     $('#simPayload').textContent = 'اكتب أمراً في المحاكي لعرض الحزم التي ستنفّذها اللعبة...';
     simStopDance();
+    simPendingDest = null;
   }
 
   function simStopDance() {
@@ -1084,7 +1614,8 @@
     const acts = [
       { key: 'fetch', def: 'جلب, اجلب, جيب, اجلب, جلب لاعب, هات, هاته, fetch, bring' },
       { key: 'return', def: 'ارجاع, ارجع, رجع, رجعه, رجوع, return, back' },
-      { key: 'hit', def: 'ضرب, اضرب, صفعة, صفعه, اصفعه, اضربه, slap, hit, punch' }
+      { key: 'hit', def: 'ضرب, اضرب, صفعة, صفعه, اصفعه, اضربه, slap, hit, punch' },
+      { key: 'take', def: 'خذ, خذوا, ودي, اودي, نقل, انقل, take, move' }
     ];
     for (const a of acts) {
       const cfgA = ac[a.key] || {};
@@ -1092,11 +1623,11 @@
       const aliases = simWords(cfgA.words || a.def).sort(function (x, y) { return y.length - x.length; });
       for (const al of aliases) {
         for (const v of simVariants(body)) {
-          if (v === al) return { kind: a.key, arg: '', ref: cfgA, access: cfgA.access || 'public', sensitive: false };
+          if (v === al) return { kind: a.key, arg: '', ref: cfgA, access: cfgA.access || 'public', roles: rolesOfItem(cfgA), sensitive: false };
           if (v.indexOf(al + ' ') === 0) {
             let arg = v.slice(al.length + 1).trim();
-            if (arg.indexOf('لاعب ') === 0) arg = arg.slice(6).trim();
-            return { kind: a.key, arg: arg, ref: cfgA, access: cfgA.access || 'public', sensitive: false };
+            if (a.key !== 'take' && arg.indexOf('لاعب ') === 0) arg = arg.slice(6).trim();
+            return { kind: a.key, arg: arg, text: body, ref: cfgA, access: cfgA.access || 'public', roles: rolesOfItem(cfgA), sensitive: false };
           }
         }
       }
@@ -1199,25 +1730,89 @@
 
     // ===== محاكاة أوامر الإدارة: حفظ موقع الانتقال / حفظ <اسم> =====
     const vars = simVariants(text);
-    const saveNow = function (nm, acc) {
+    const parseSimRoles = function (str) {
+      const s = simNorm(str); if (!s) return [];
+      const out = [];
+      const parts = s.split(/\s+/);
+      parts.forEach(function (w) {
+        if (/^(?:owner|المالك|مالك)$/.test(w) && out.indexOf('owner') === -1) out.push('owner');
+        else if (/^(?:manager|اداري|الاداري|اداريين|مدير)$/.test(w) && out.indexOf('manager') === -1) out.push('manager');
+        else if (/^(?:moderator|admin|مشرف|مشرفين|المشرفين|مشرفون|ادمن)$/.test(w) && out.indexOf('moderator') === -1) out.push('moderator');
+        else if (/^(?:vip|مميز|مميزين|خاص)$/.test(w) && out.indexOf('vip') === -1) out.push('vip');
+        else if (/^(?:public|عام|عامه|عامة|الكل|everyone|all|عادي|عاديين)$/.test(w) && out.indexOf('public') === -1) out.push('public');
+      });
+      if (/المالك\s*فقط|owner\s*only/.test(s)) return ['owner'];
+      if (out.indexOf('public') !== -1) return ['public'];
+      return out;
+    };
+    // «ضع انتقال <اسم> <رتب...>» — يدعم أكثر من رتبة (مثل: المشرفين + vip)
+    const mPut = String(text || '').trim().match(/^(?:ضع|سجل|حفظ|احفظ|اضف|ضيف|اضافه|add|save|set)\s+(?:انتقال|نقطه|نقط|مكان|موقع|tp|teleport|spot|point)\s+(.+)$/i);
+    let directPut = null;
+    if (mPut) {
+      const rest = String(mPut[1] || '').trim();
+      const tailMatch = rest.match(/\s+((?:(?:المالك|مالك|owner|اداري|الاداري|مدير|manager|مشرفين|المشرفين|مشرف|moderator|admin|vip|مميز|عام|عامة|public|الكل|everyone|all|فقط|only)\s*(?:\+|و|and|,|،)?\s*)+)$/i);
+      let nm = rest, roleTxt = '';
+      if (tailMatch) { nm = rest.slice(0, rest.length - tailMatch[0].length).trim(); roleTxt = tailMatch[1]; }
+      nm = nm.replace(/\s+هنا$/, '').trim();
+      if (nm) directPut = { name: nm, roles: parseSimRoles(roleTxt) };
+    }
+    const saveNow = function (nm, acc, rolesIn) {
       const name = String(nm || '').trim();
       if (!name) return false;
-      const access = /^(?:vip|خاص|مميز)$/i.test(String(acc || '')) ? 'vip' : 'public';
-      simSavedDests[name] = { name: name, words: name, x: simX, y: simY, z: simZ, facing: 'FrontRight', access: access, enabled: true, reply: 'تم نقلك إلى ' + name + ' ✅' };
-      const msg = '✅ تم حفظ الانتقال "' + name + '" عند (' + simX + ',' + simY + ',' + simZ + ')' + (access === 'vip' ? ' (VIP فقط ⭐)' : '') + ' — اكتب «' + name + '»' + (name !== 'الانتقال' ? ' أو «اذهب ' + name + '»' : '') + ' للانتقال المباشر الفوري';
+      let roles = Array.isArray(rolesIn) && rolesIn.length ? rolesIn : null;
+      if (!roles) {
+        if (/^(?:vip|خاص|مميز)$/i.test(String(acc || ''))) roles = ['vip'];
+        else if (/^(?:owner|المالك)$/i.test(String(acc || ''))) roles = ['owner'];
+        else roles = ['public'];
+      }
+      const access = accessOfRoles(roles);
+      const roleNames = roles.map(function (r) { const d = ROLE_DEFS.find(function (x) { return x.id === r; }); return d ? d.label : r; }).join(' + ');
+      simSavedDests[name] = { name: name, words: name, x: simX, y: simY, z: simZ, facing: 'FrontRight', access: access, roles: roles, enabled: true, reply: 'تم نقلك إلى ' + name + ' ✅' };
+      const msg = '✅ تم حفظ الانتقال "' + name + '" عند (' + simX + ',' + simY + ',' + simZ + ') — لمن: ' + roleNames + ' — اكتب «' + name + '»' + (name !== 'الانتقال' ? ' أو «اذهب ' + name + '»' : '') + ' للانتقال المباشر الفوري';
       payloads.push({ _type: 'ChatRequest', message: msg, whisper_target_id: '<owner_id>' });
       appendSimMsg(config.bot.name || 'البوت', '[همس] ' + msg, true);
       appendSimMsg('النظام', '💾 حفظ انتقال إداري (محاكاة): «' + name + '» عند (' + simX + ',' + simY + ',' + simZ + '). جرّب الآن «' + name + '» أو «اذهب ' + name + '» — سترى TeleportRequest واحدة فقط إلى نفس الإحداثيات بلا صعود/هبوط تدريجي.', true);
       return true;
     };
-    const ACC = '(?:\\s+(vip|خاص|مميز|عام|public|عادي))?';
+    // رد على سؤال «هذا المكان لمن بالضبط؟» بعد «ضع انتقال <اسم>» بلا رتبة
+    if (simPendingDest) {
+      const nm = simPendingDest;
+      simPendingDest = null;
+      const roleTxt2 = String(text || '').replace(/^(?:هو|هي|لـ|ل)\s+/, '').trim();
+      if (/^(?:الغاء|الغي|إلغاء|cancel|لا|لاغي)$/i.test(simNorm(roleTxt2))) {
+        appendSimMsg('النظام', 'تم إلغاء حفظ الانتقال.', true);
+        $('#simPayload').textContent = JSON.stringify(payloads, null, 2) || 'لا توجد حزم مرسلة';
+        return;
+      }
+      const rl = parseSimRoles(roleTxt2);
+      if (rl.length) {
+        saveNow(nm, '', rl);
+        $('#simPayload').textContent = JSON.stringify(payloads, null, 2);
+        return;
+      }
+      // لم تُفهم الرتبة: أعد السؤال
+      simPendingDest = nm;
+      const q = 'هذا المكان لمن بالضبط؟ هل هو للمالك او المشرف او vip او عامة (اكتب مثلاً: المشرفين + vip) — أو «الغاء» للإلغاء';
+      payloads.push({ _type: 'ChatRequest', message: q, whisper_target_id: '<owner_id>' });
+      appendSimMsg(config.bot.name || 'البوت', '[همس] ' + q, true);
+      $('#simPayload').textContent = JSON.stringify(payloads, null, 2);
+      return;
+    }
     let adminHandled = false;
     for (const v of vars) {
       if (/^(?:حفظ|احفظ|سجل|سجل|save)\s+(?:موقع\s+|مكان\s+|نقطه\s+|نقط\s+)?الانتقال(?:\s+هنا)?$/.test(v)) { adminHandled = saveNow('الانتقال', 'public'); break; }
-      let m = v.match(new RegExp('^(?:ضع|سجل|حفظ|احفظ|اضف|ضيف|اضافه|add|save|set)\\s+(?:انتقال|نقطه|نقط|مكان|موقع|tp|teleport|spot|point)\\s+(\\S+)(?:\\s+هنا)?' + ACC + '$', 'i'));
-      if (m && m[1] && m[1] !== 'هنا') { adminHandled = saveNow(m[1], m[2] || ''); break; }
-      m = v.match(new RegExp('^(?:حفظ|احفظ|سجل|سجل|save)\\s+(\\S+)' + ACC + '$', 'i'));
-      if (m && !/^(?:مميز|مميزين|vip|مشرف|مشرفين|ادمن|ادمنيه|اداريين|admin|admins)$/i.test(m[1])) { adminHandled = saveNow(m[1], m[2] || ''); break; }
+    }
+    if (!adminHandled && directPut && directPut.name) {
+      if (directPut.roles.length) adminHandled = saveNow(directPut.name, '', directPut.roles);
+      else {
+        simPendingDest = directPut.name;
+        const q = 'هذا المكان لمن بالضبط؟ هل هو للمالك او المشرف او vip او عامة (اكتب مثلاً: المشرفين + vip) — أو «الغاء» للإلغاء';
+        payloads.push({ _type: 'ChatRequest', message: q, whisper_target_id: '<owner_id>' });
+        appendSimMsg(config.bot.name || 'البوت', '[همس] ' + q, true);
+        appendSimMsg('النظام', '💾 سيُحفظ الانتقال «' + directPut.name + '» عند (' + simX + ',' + simY + ',' + simZ + ') بعد أن تكتب لمن بالضبط في الرسالة التالية.', true);
+        $('#simPayload').textContent = JSON.stringify(payloads, null, 2);
+        return;
+      }
     }
     if (adminHandled) {
       $('#simPayload').textContent = JSON.stringify(payloads, null, 2);
@@ -1237,10 +1832,10 @@
       lines.push('⏹ توقف (أو 0) · ↕ فوق · تحت');
       lines.push('💃 الرقص: رقم (1-' + config.dances.filter(function (d) { return d.enabled !== false; }).length + ') أو رقصة <الاسم>');
       lines.push('📍 الأماكن: ' + config.destinations.filter(function (d) { return d.enabled !== false; }).map(function (d) { return simWords(d.words)[0] || d.name; }).join(' · '));
-      lines.push('🎯 أوامر اللاعبين: جلب <الاسم> · ارجاع · ضرب <الاسم>');
+      lines.push('🎯 أوامر اللاعبين: جلب <الاسم> (إلى مكانك بالضبط) · ارجاع · ضرب <الاسم> · خذ <اسم1> إلى <اسم2>');
       addReply(lines.join('\n'), false);
     } else if (cmd.kind === 'danceList') {
-      const active = config.dances.filter(function (d) { return d.enabled !== false && (d.access || 'public') !== 'vip' && (d.access || 'public') !== 'owner'; });
+      const active = config.dances.filter(function (d) { return d.enabled !== false && rolesOfItem(d).indexOf('public') !== -1; });
       const lines = ['💃 قائمة الرقصات المتاحة (' + active.length + ') — اكتب الرقم أو الاسم وحدَه للتكرار، واكتب «توقف» للإيقاف:'];
       active.forEach(function (d) {
         const n = String(d.words || '').split(/[،,]/)[0].trim();
@@ -1250,8 +1845,22 @@
       chunks.forEach(function (ch) { payloads.push({ _type: 'ChatRequest', message: ch, whisper_target_id: '<user_id>' }); });
       appendSimMsg('النظام', '📋 قائمة الرقصات (' + active.length + ' رقصة) أُرسلت همساً للاعب في ' + chunks.length + ' رسالة ✅', true);
     } else if (cmd.kind === 'fetch') {
-      appendSimMsg('النظام', cmd.arg ? ('📥 نقل اللاعب «' + cmd.arg + '» ليقف بجانبك (TeleportRequest للاعب الهدف فقط — أنت لا تنتقل)، وحفظ مكانه القديم للإرجاع.') : 'اكتب اسم اللاعب: جلب <الاسم>', true);
-      addReply(cmd.arg ? ('📥 جلبت ' + cmd.arg + ' عندك ✅') : 'اكتب اسم الشخص الذي تريد جلبه مثل: جلب AmjedKd', false);
+      appendSimMsg('النظام', cmd.arg ? ('📥 نقل اللاعب «' + cmd.arg + '» إلى نفس مكانك بالضبط — نفس الإحداثيات (x=' + simX + ', y=' + simY + ', z=' + simZ + ') ونفس الاتجاه (TeleportRequest للاعب الهدف فقط — أنت لا تنتقل)، وحفظ مكانه القديم للإرجاع.') : 'اكتب اسم اللاعب: جلب <الاسم>', true);
+      if (cmd.arg) payloads.push({ _type: 'TeleportRequest', user_id: '<target_id>', destination: { x: simX, y: simY, z: simZ, facing: 'FrontRight' } });
+      addReply(cmd.arg ? ('📥 جلبت ' + cmd.arg + ' إلى مكانك بالضبط ✅') : 'اكتب اسم الشخص الذي تريد جلبه مثل: جلب AmjedKd', false);
+    } else if (cmd.kind === 'take') {
+      const rawArg = String(cmd.arg || '').trim();
+      const mTo = rawArg.match(/^(.+?)\s+(?:الى|إلى|الي|إلي|على|علي|عند|لـ|ل|to|into)\s+(.+)$/);
+      const fromName = mTo ? mTo[1].trim() : '', toName = mTo ? mTo[2].trim() : '';
+      if (fromName && toName) {
+        payloads.push({ _type: 'TeleportRequest', user_id: '<from_id>', destination: { x: simX, y: simY, z: simZ, facing: 'FrontRight' } });
+        appendSimMsg('النظام', '🚚 «خذ»: نقل اللاعب «' + fromName + '» إلى مكان اللاعب «' + toName + '» بالضبط — TeleportRequest واحدة للاعب الأول إلى نفس إحداثيات اللاعب الثاني واتجاهه، مع حفظ مكانه السابق لأمر «ارجاع».', true);
+        payloads.push({ _type: 'ChatRequest', message: '🚚 ' + user + ' نقلك إلى مكان ' + toName + ' — اكتب «ارجاع» للعودة إلى مكانك السابق', whisper_target_id: '<from_id>' });
+        appendSimMsg(config.bot.name || 'البوت', '[همس] 🚚 ' + user + ' نقلك إلى مكان ' + toName, true);
+      } else {
+        appendSimMsg('النظام', 'اكتب الأمر بالشكل: خذ <اسم الشخص> إلى <اسم الشخص الثاني> — مثال: خذ AmjedKd إلى bos3adi', true);
+        addReply('✍️ الصيغة: خذ <اسم1> إلى <اسم2> — مثال: خذ AmjedKd إلى bos3adi', false);
+      }
     } else if (cmd.kind === 'return') {
       appendSimMsg('النظام', cmd.arg ? ('↩️ إرجاع «' + cmd.arg + '» إلى موقعه المحفوظ قبل الجلب') : '↩️ إرجاع آخر شخص تم جلبه إلى موقعه القديم', true);
       addReply('↩️ رجّعت اللاعب إلى مكانه السابق ✅', false);
@@ -1585,6 +2194,9 @@
       } else {
         refreshRequests();
         loadCatalog();
+        api('/api/bots').then(function (r) {
+          if (r && r.ok && Array.isArray(r.bots)) renderBotList(r.bots);
+        }).catch(function () {});
       }
     }).catch(function () {});
 
@@ -1735,11 +2347,13 @@ $('#btnPermEveryone').addEventListener('click', function () {
       const btn = this;
       btn.disabled = true;
       try {
-        const data = await api('/api/broadcast', { text: text, targetUserId: $('#broadcastTarget').value || null });
+        const botSel = $('#broadcastBot');
+        const botId = botSel ? (botSel.value || 'main') : 'main';
+        const data = await api('/api/broadcast', { text: text, targetUserId: $('#broadcastTarget').value || null, botId: botId });
         if (!data.ok) { toast(data.error || 'تعذّر الإرسال', true); return; }
         appendBroadcast(text, $('#broadcastTarget').value || null);
         $('#broadcastText').value = '';
-        toast('تم إرسال الرسالة عبر البوت 🚀');
+        toast('✅ تم إرسال الرسالة فعلياً عبر «' + (data.botName || 'البوت') + '» إلى الروم 🚀');
       } catch (err) { toast('تعذّر الإرسال: ' + err.message, true); }
       finally { btn.disabled = false; }
     });
@@ -1905,7 +2519,7 @@ $('#btnPermEveryone').addEventListener('click', function () {
       const idx = catalogItems.indexOf(c);
       return '<tr>' +
         '<td>' + esc(c.category || '') + '</td>' +
-        '<td><b>' + esc(c.name || '') + '</b>' + (c.access === 'vip' ? ' <span class="badge">VIP</span>' : c.access === 'owner' ? ' <span class="badge">المالك</span>' : '') + '</td>' +
+        '<td><b>' + esc(c.name || '') + '</b>' + (c.rolesLabel && !(Array.isArray(c.roles) && c.roles.length === 1 && c.roles[0] === 'public') ? ' <span class="badge">' + esc(c.rolesLabel) + '</span>' : '') + '</td>' +
         '<td dir="auto">' + esc(String(c.words || '').slice(0, 110)) + '</td>' +
         '<td class="muted">' + esc(String(c.description || '').slice(0, 90)) + '</td>' +
         '<td>' + (c.enabled !== false ? '<span class="badge badge-green">مفعّل</span>' : '<span class="badge">معطّل</span>') + '</td>' +
@@ -1934,7 +2548,8 @@ $('#btnPermEveryone').addEventListener('click', function () {
     $('#catName').value = item.name || '';
     $('#catWords').value = item.words || '';
     $('#catEnabled').checked = item.enabled !== false;
-    $('#catAccess').value = ['vip', 'owner'].indexOf(item.access) !== -1 ? item.access : 'public';
+    const rc = $('#catRoles');
+    if (rc) { rc.innerHTML = roleChecksHtml(rolesOfItem(item)); wireRoleChecks(rc); }
     $('#catalogEditorCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
@@ -1958,7 +2573,7 @@ $('#btnPermEveryone').addEventListener('click', function () {
         name: $('#catName').value.trim(),
         words: $('#catWords').value.trim(),
         enabled: $('#catEnabled').checked,
-        access: $('#catAccess').value
+        roles: readRolesFrom($('#catRoles'))
       }).then(function () { $('#catalogEditorCard').hidden = true; });
     });
     $('#btnCatCancel').addEventListener('click', function () { $('#catalogEditorCard').hidden = true; });
