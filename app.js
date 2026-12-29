@@ -975,16 +975,35 @@
     const panelCard = $('#botPanelCard');
     if (panelCard) {
       const onEdit = function (ev) {
-        if (ev.target.closest('#botpCmdList, #botpDestList, #botpDanceList, #botpManagerPerms')) return;
+        if (ev.target.closest('#botpCmdList, #botpDestList, #botpDanceList, #botpManagerPerms, #botpPaneAddFields')) return;
         markBotDirty();
       };
       panelCard.addEventListener('input', onEdit);
       panelCard.addEventListener('change', onEdit);
     }
+    // ===== إضافة خانات من الأصل (لك فقط) =====
+    const afSearch = $('#botpAddFieldSearch');
+    if (afSearch) afSearch.addEventListener('input', renderBotAddFields);
+    const afGroup = $('#botpAddFieldGroup');
+    if (afGroup) afGroup.addEventListener('change', renderBotAddFields);
+    const afSrc = $('#botpAddFieldSource');
+    if (afSrc) afSrc.addEventListener('change', renderBotAddFields);
+    const afAll = $('#btnBotpAddFieldAll');
+    if (afAll) afAll.addEventListener('click', function () {
+      const chks = $$('.bot-addfield-chk', $('#botpAddFieldList')).filter(function (c) { return !c.disabled; });
+      if (!chks.length) { toast('كل الخانات المعروضة مضافة بالفعل', true); return; }
+      const allOn = chks.every(function (c) { return c.checked; });
+      chks.forEach(function (c) { c.checked = !allOn; c.closest('.bot-cmd-row').style.borderColor = !allOn ? 'rgba(255,79,163,.55)' : ''; });
+      afAll.textContent = !allOn ? '☐ إلغاء تحديد الكل (' + chks.length + ')' : '☑️ تحديد كل المعروض (' + chks.length + ')';
+    });
+    const afAdd = $('#btnBotpAddFields');
+    if (afAdd) afAdd.addEventListener('click', addSelectedBotFields);
+    const nfAdd = $('#btnBotpNewFieldAdd');
+    if (nfAdd) nfAdd.addEventListener('click', addNewCustomField);
   }
 
   /* ============ لوحة البوت الفردية: كل ما يخص بوتاً واحداً (الرئيسي أو أي بوت إضافي) ============ */
-  const botPanel = { id: null, data: null, cfg: null };
+  const botPanel = { id: null, data: null, cfg: null, originals: null };
   let botDanceLimit = 60;
   const ROLE_DEFS = [
     { id: 'owner', label: '👑 المالك' },
@@ -1093,6 +1112,7 @@
     cfg.settings.botAdmins = Array.isArray(cfg.settings.botAdmins) ? cfg.settings.botAdmins : [];
     cfg.settings.vipUsers = Array.isArray(cfg.settings.vipUsers) ? cfg.settings.vipUsers : [];
     if (!cfg.settings.managerPerms || typeof cfg.settings.managerPerms !== 'object') cfg.settings.managerPerms = { all: true, perms: [] };
+    if (!Array.isArray(cfg.settings.customFields)) cfg.settings.customFields = [];
     return cfg;
   }
   function markBotDirty() { const el = $('#botpDirtyHint'); if (el) el.textContent = '● تغييرات غير محفوظة — اضغط «حفظ وتطبيق»'; }
@@ -1132,6 +1152,7 @@
     const r = await api('/api/bots/config?id=' + encodeURIComponent(botPanel.id));
     if (!r || !r.ok) throw new Error((r && r.error) || 'تعذّر تحميل إعدادات البوت');
     botPanel.data = r;
+    await loadBotOriginals();
     botPanel.cfg = ensureCfgShape(clone(r.config || {}));
     const isMain = !!r.isMain;
     const stEl = $('#botpAutoStart');
@@ -1243,11 +1264,276 @@
     cfg.settings.managerPerms = readManagerPerms();
     const nm = val('#botpName'); if (nm) cfg.bot.name = nm;
   }
+  /* ============ إضافة خانات من البوت الأصلي / الموقع الأصلي (للمالك فقط — لكل بوت على حدة) ============ */
+  const BOT_FIELD_GROUPS = { bot: '🤖 هوية البوت', settings: '⚙️ الإعدادات', replies: '💬 الكلمات والردود', welcome: '👋 الترحيب والوداع', move: '⬆️ الحركة', custom: '🧩 خانات من عندك', misc: '📦 أخرى' };
+  const BOT_FIELD_LABELS = {
+    'settings.permissionsMode': 'وضع الصلاحيات (الجميع / المصرّح لهم فقط)',
+    'settings.ownerAlwaysAllowed': 'السماح الدائم للمالك',
+    'settings.autoRestart': 'إعادة التشغيل التلقائي عند الخطأ',
+    'settings.danceAliases': 'بادئات أوامر الرقص (رقصة / رقص / dance)',
+    'settings.teleportAliases': 'بادئات أوامر الانتقال (روح / اذهب / tp)',
+    'settings.danceRepeatMs': 'مدة تكرار الرقص بالملي ثانية',
+    'settings.teleportReply': 'الرد على أوامر الانتقال',
+    'settings.maxDancesPerUser': 'أقصى عدد رقصات للاعب',
+    'movement.sensitive': 'حساسية الحركة (فوق/تحت)',
+    'movement.minY': 'أدنى ارتفاع مسموح (Y)',
+    'movement.maxY': 'أعلى ارتفاع مسموح (Y)',
+    'movement.teleportEmote': 'تشغيل إيموت بعد الانتقال',
+    'movement.teleportEmoteId': 'إيموت الانتقال',
+    'movement.upTarget': 'هدف الصعود (فوق)',
+    'movement.downTarget': 'هدف النزول (تحت)'
+  };
+  // الحقول التي لها خانات ثابتة جاهزة في اللوحة (لا نكرّرها في قائمة الإضافة)
+  const BOT_FIELD_FIXED = {
+    'bot.name': 1, 'bot.roomId': 1, 'bot.token': 1, 'bot.ownerUsername': 1, 'bot.helpTitle': 1, 'bot.welcomeMessage': 1,
+    'settings.prefix': 1, 'settings.replyMode': 1, 'settings.cooldownMs': 1, 'settings.helpWords': 1, 'settings.stopWords': 1,
+    'settings.danceListWords': 1, 'settings.ignoreWhispers': 1, 'settings.logPayloads': 1, 'settings.welcomeOnJoin': 1,
+    'settings.welcomeWhisper': 1, 'settings.farewellOnLeave': 1, 'settings.botAdmins': 1, 'settings.managers': 1,
+    'settings.vipUsers': 1, 'settings.managerPerms': 1, 'settings.allowedUsers': 1, 'settings.userPermissions': 1,
+    'settings.customFields': 1, 'movement.enabled': 1, 'movement.relative': 1, 'movement.stepY': 1, 'movement.upWords': 1,
+    'movement.downWords': 1, 'movement.upReply': 1, 'movement.downReply': 1, 'movement.roles': 1, 'movement.access': 1
+  };
+  function isFixedFieldPath(path) {
+    if (BOT_FIELD_FIXED[path]) return true;
+    if (/^settings\._/.test(path)) return true;
+    if (/^settings\.actionCommands(\.|$)/.test(path)) return true;
+    if (/^settings\.(welcome|farewell)(Owner|RoomOwner|Admin|Manager|Vip|Public)$/.test(path)) return true;
+    return false;
+  }
+  function fieldGroupOf(path) {
+    if (/^bot\.welcome/i.test(path)) return 'welcome';
+    if (/^bot\./.test(path)) return 'bot';
+    if (/^movement\./.test(path)) return 'move';
+    if (/^settings\.(welcome|farewell)/i.test(path)) return 'welcome';
+    if (/^settings\.custom\./.test(path) || /^settings\.extra\./.test(path)) return 'custom';
+    if (/^settings\.(.*Words|.*Aliases|prefix|replyMode|cooldownMs|teleportReply|danceRepeatMs)$/.test(path)) return 'replies';
+    if (/^settings\./.test(path)) return 'settings';
+    return 'misc';
+  }
+  function fieldLabelOf(path) { return BOT_FIELD_LABELS[path] || path; }
+  function clearPath(obj, path) {
+    const keys = String(path || '').split('.');
+    let cur = obj;
+    for (let i = 0; i < keys.length - 1; i++) { if (!cur || typeof cur !== 'object') return; cur = cur[keys[i]]; }
+    if (cur && typeof cur === 'object') delete cur[keys[keys.length - 1]];
+  }
+  async function loadBotOriginals() {
+    let main = null;
+    try {
+      const r = await api('/api/bots/config?id=main');
+      if (r && r.ok && r.config) main = r.config;
+    } catch (e) {}
+    botPanel.originals = { main: main || {}, defaults: (window.DEFAULT_CONFIG ? clone(window.DEFAULT_CONFIG) : {}) };
+  }
+  function flatOriginalFields(obj, source, out) {
+    ['bot', 'settings', 'movement'].forEach(function (sec) {
+      const o = obj && obj[sec];
+      if (!o || typeof o !== 'object') return;
+      Object.keys(o).forEach(function (k) {
+        const v = o[k], path = sec + '.' + k;
+        if (v === null || typeof v === 'object') return; // المصفوفات/الكائنات لها خاناتها الخاصة
+        if (isFixedFieldPath(path)) return;
+        if (!out[path]) out[path] = { path: path, values: {}, value: v, chosen: source };
+        out[path].values[source] = v;
+        if (source === 'main' || out[path].chosen === source) { out[path].chosen = source; out[path].value = v; }
+      });
+    });
+    return out;
+  }
+  function buildBotFieldCatalog() {
+    const out = {};
+    const defaults = window.DEFAULT_CONFIG ? clone(window.DEFAULT_CONFIG) : {};
+    flatOriginalFields(defaults, 'defaults', out);
+    const main = (botPanel.originals && botPanel.originals.main) || null;
+    if (main) flatOriginalFields(main, 'main', out);
+    return out;
+  }
+  function fieldValueForSource(cat, path, src) {
+    const e = cat[path];
+    if (!e) return undefined;
+    if (e.values[src] !== undefined) return clone(e.values[src]);
+    if (e.values.main !== undefined) return clone(e.values.main);
+    if (e.values.defaults !== undefined) return clone(e.values.defaults);
+    return clone(e.value);
+  }
+  function originalValueForField(path) {
+    const main = (botPanel.originals && botPanel.originals.main) || null;
+    const d = window.DEFAULT_CONFIG || null;
+    const mv = main ? getPath(main, path) : undefined;
+    if (mv !== undefined) return clone(mv);
+    const dv = d ? getPath(d, path) : undefined;
+    if (dv !== undefined) return clone(dv);
+    return undefined;
+  }
+  function ensureCustomFields(cfg) {
+    cfg.settings.customFields = Array.isArray(cfg.settings.customFields) ? cfg.settings.customFields : [];
+    return cfg.settings.customFields;
+  }
+  // تُطبَّق الخانات المضافة على إعدادات هذا البوت قبل الحفظ: المفعّلة تأخذ قيمتها، والمعطّلة تعود لقيمة الأصل
+  function applyCustomFieldsToCfg(cfg) {
+    const list = Array.isArray(cfg.settings.customFields) ? cfg.settings.customFields : [];
+    list.forEach(function (cf) {
+      if (!cf || !cf.key) return;
+      if (cf.enabled === false) {
+        const orig = originalValueForField(cf.key);
+        if (orig !== undefined) setPath(cfg, cf.key, orig);
+        else clearPath(cfg, cf.key);
+      } else {
+        setPath(cfg, cf.key, clone(cf.value));
+      }
+    });
+  }
+  function renderBotAddFields() {
+    const box = $('#botpAddFieldList'); if (!box || !botPanel.cfg) return;
+    const cat = buildBotFieldCatalog();
+    const added = ensureCustomFields(botPanel.cfg);
+    const addedKeys = {};
+    added.forEach(function (cf) { if (cf && cf.key) addedKeys[cf.key] = true; });
+    const src = $('#botpAddFieldSource') ? $('#botpAddFieldSource').value : 'main';
+    const allKeys = Object.keys(cat);
+    const groupSel = $('#botpAddFieldGroup');
+    if (groupSel) {
+      const prev = groupSel.value;
+      const groups = [];
+      allKeys.forEach(function (k) { const g = fieldGroupOf(k); if (groups.indexOf(g) === -1) groups.push(g); });
+      groupSel.innerHTML = '<option value="">كل الأقسام (' + allKeys.length + ')</option>' + groups.map(function (g) { return '<option value="' + g + '">' + esc(BOT_FIELD_GROUPS[g] || g) + '</option>'; }).join('');
+      groupSel.value = groups.indexOf(prev) !== -1 ? prev : '';
+    }
+    const group = groupSel ? groupSel.value : '';
+    const q = normalize($('#botpAddFieldSearch') ? $('#botpAddFieldSearch').value : '');
+    const qRev = Array.from(q).reverse().join('');
+    const keys = allKeys.filter(function (k) {
+      if (group && fieldGroupOf(k) !== group) return false;
+      if (!q) return true;
+      const hay = normalize(fieldLabelOf(k) + ' ' + k + ' ' + String(cat[k].value == null ? '' : cat[k].value).slice(0, 90));
+      return hay.indexOf(q) !== -1 || hay.indexOf(qRev) !== -1;
+    });
+    const availCount = keys.filter(function (k) { return !addedKeys[k]; }).length;
+    const cnt = $('#botpAddFieldCount');
+    if (cnt) cnt.textContent = 'الخانات الأصلية المتاحة: ' + keys.length + ' (غير مضافة بعد: ' + availCount + ')' + (added.length ? ' · مضافة ومفعّلة عند هذا البوت: ' + added.length : '') + ' — اختر ما تريد ثم اضغط «إضافة الخانات المحددة إلى هذا البوت».';
+    const chkAll = $('#btnBotpAddFieldAll');
+    if (chkAll) chkAll.textContent = '☑️ تحديد كل المعروض (' + availCount + ')';
+    if (!keys.length) { box.innerHTML = '<div class="bot-muted-note">لا توجد خانات أصلية مطابقة لبحثك. جرّب كلمة أخرى، أو أضف خانة جديدة باسم وقيمة من عندك من الأسفل.</div>'; return; }
+    box.innerHTML = keys.map(function (k) {
+      const e = cat[k];
+      const val = fieldValueForSource(cat, k, src);
+      const isAdded = !!addedKeys[k];
+      const srcBadge = (e.values.main !== undefined && e.values.defaults !== undefined) ? 'الأصلي + الموقع' : (e.values.main !== undefined ? 'البوت الأصلي' : 'الموقع الأصلي');
+      return '<label class="bot-cmd-row' + (isAdded ? ' off' : '') + '" style="flex-direction:row;align-items:center;gap:12px;cursor:pointer">' +
+        '<input type="checkbox" class="bot-addfield-chk" value="' + esc(k) + '"' + (isAdded ? ' checked disabled' : '') + ' style="width:18px;height:18px;accent-color:var(--pink);flex:0 0 auto" />' +
+        '<div style="flex:1;min-width:0">' +
+        '<strong>' + esc(fieldLabelOf(k)) + '</strong> <span class="badge">' + esc(BOT_FIELD_GROUPS[fieldGroupOf(k)] || '') + '</span> <span class="badge">' + esc(srcBadge) + '</span>' + (isAdded ? ' <span class="badge badge-green">مضافة ومفعّلة ✓</span>' : '') +
+        '<div class="field-help" style="word-break:break-word"><span class="mono" dir="ltr">' + esc(k) + '</span> = ' + esc(String(val == null ? '' : val).slice(0, 90) || '(فارغ)') + '</div>' +
+        '</div></label>';
+    }).join('');
+  }
+  function addSelectedBotFields() {
+    if (!botPanel.cfg) return;
+    const cfg = botPanel.cfg;
+    const cat = buildBotFieldCatalog();
+    const added = ensureCustomFields(cfg);
+    const src = $('#botpAddFieldSource') ? $('#botpAddFieldSource').value : 'main';
+    const chosen = $$('.bot-addfield-chk:checked', $('#botpAddFieldList')).filter(function (c) { return !c.disabled; }).map(function (c) { return c.value; });
+    if (!chosen.length) { toast('حدّد خانة واحدة على الأقل من القائمة أولاً (أو استخدم «تحديد كل المعروض»)', true); return; }
+    let n = 0;
+    chosen.forEach(function (path) {
+      const e = cat[path]; if (!e) return;
+      if (added.some(function (cf) { return cf && cf.key === path; })) return;
+      const val = fieldValueForSource(cat, path, src);
+      added.push({ id: uid('cf'), key: path, label: fieldLabelOf(path), group: fieldGroupOf(path), enabled: true, value: val, from: e.values.main !== undefined ? 'main' : 'defaults' });
+      setPath(cfg, path, clone(val));
+      n++;
+    });
+    markBotDirty();
+    renderBotAddFields();
+    renderBotCustomFields();
+    if (n) toast('✅ أُضيفت ' + n + ' خانة إلى هذا البوت وأصبحت مفعّلة — اضغط «حفظ وتطبيق» لتثبيتها');
+  }
+  function addNewCustomField() {
+    if (!botPanel.cfg) return;
+    const nameEl = $('#botpNewFieldName'), valEl = $('#botpNewFieldValue');
+    const rawName = nameEl ? nameEl.value.trim() : '';
+    if (!rawName) { toast('اكتب اسم الخانة أولاً', true); return; }
+    const rawVal = valEl ? valEl.value : '';
+    let key;
+    if (/^(bot|settings|movement)\.[A-Za-z0-9_.\-]+$/.test(rawName)) key = rawName;
+    else key = 'settings.custom.' + rawName.replace(/\s+/g, '_').replace(/\./g, '_');
+    const added = ensureCustomFields(botPanel.cfg);
+    const exists = added.find(function (cf) { return cf && cf.key === key; });
+    let v = rawVal;
+    const tv = rawVal.trim();
+    if (/^(true|false)$/i.test(tv)) v = /^true$/i.test(tv);
+    else if (/^-?\d+(\.\d+)?$/.test(tv)) v = Number(tv);
+    if (exists) { exists.label = rawName; exists.value = v; exists.enabled = true; }
+    else added.push({ id: uid('cf'), key: key, label: rawName, group: fieldGroupOf(key), enabled: true, value: v, from: 'manual' });
+    setPath(botPanel.cfg, key, v);
+    if (nameEl) nameEl.value = ''; if (valEl) valEl.value = '';
+    markBotDirty(); renderBotAddFields(); renderBotCustomFields();
+    toast('✅ أُضيفت الخانة «' + rawName + '» وأصبحت مفعّلة في هذا البوت — اضغط «حفظ وتطبيق»');
+  }
+  function renderBotCustomFields() {
+    const box = $('#botpCustomFields'); if (!box || !botPanel.cfg) return;
+    const cfg = botPanel.cfg;
+    const added = ensureCustomFields(cfg);
+    if (!added.length) { box.innerHTML = '<div class="bot-muted-note">لا توجد خانات مضافة لهذا البوت بعد — اختر من القائمة أعلاه أو أضف خانة جديدة، وستظهر هنا وتكون مفعّلة.</div>'; return; }
+    box.innerHTML = added.map(function (cf, i) {
+      const v = cf.value, t = typeof v;
+      const fromLabel = cf.from === 'main' ? 'منسوخة من البوت الأصلي' : cf.from === 'defaults' ? 'منسوخة من الموقع الأصلي' : 'مضافة من عندك';
+      let input;
+      if (t === 'boolean') input = '<label class="bot-check"><input type="checkbox" data-cf="value"' + (v ? ' checked' : '') + ' /> مفعّلة (true)</label>';
+      else if (t === 'number') input = '<input type="number" step="any" data-cf="value" value="' + esc(v) + '" />';
+      else if (String(v == null ? '' : v).length > 70) input = '<textarea rows="3" data-cf="value">' + esc(v == null ? '' : v) + '</textarea>';
+      else input = '<input type="text" data-cf="value" value="' + esc(v == null ? '' : v) + '" />';
+      return '<div class="bot-cmd-row' + (cf.enabled === false ? ' off' : '') + '" data-cf-idx="' + i + '">' +
+        '<div class="bot-cmd-top"><strong>🧩 ' + esc(cf.label || cf.key) + '</strong>' +
+        '<span class="badge">' + esc(fromLabel) + '</span>' +
+        '<span class="field-help mono" dir="ltr">' + esc(cf.key) + '</span><span style="flex:1"></span>' +
+        '<label class="bot-check"><input type="checkbox" data-cf="enabled"' + (cf.enabled !== false ? ' checked' : '') + ' /> مفعّلة في هذا البوت</label>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cf-del="' + i + '">🗑 حذف الخانة</button></div>' +
+        '<div class="form-row" style="margin:0"><label>قيمة الخانة (تُطبَّق على هذا البوت وحده)</label>' + input + '</div>' +
+        '</div>';
+    }).join('');
+    $$('[data-cf-idx]', box).forEach(function (row) {
+      const cf = added[Number(row.dataset.cfIdx)]; if (!cf) return;
+      const en = $('input[data-cf="enabled"]', row);
+      if (en) en.addEventListener('change', function () {
+        cf.enabled = en.checked; row.classList.toggle('off', !en.checked);
+        if (cf.enabled) setPath(cfg, cf.key, clone(cf.value));
+        else { const orig = originalValueForField(cf.key); if (orig !== undefined) setPath(cfg, cf.key, orig); }
+        markBotDirty();
+      });
+      const inp = $('[data-cf="value"]', row);
+      if (inp) {
+        const handler = function () {
+          let nv;
+          if (inp.type === 'checkbox') nv = inp.checked;
+          else if (typeof cf.value === 'number') { nv = Number(inp.value); if (!isFinite(nv)) nv = 0; }
+          else nv = inp.value;
+          cf.value = nv;
+          if (cf.enabled !== false) setPath(cfg, cf.key, clone(nv));
+          markBotDirty();
+        };
+        inp.addEventListener('input', handler);
+        inp.addEventListener('change', handler);
+      }
+      const del = $('[data-cf-del]', row);
+      if (del) del.addEventListener('click', function () {
+        if (!confirm('حذف الخانة «' + (cf.label || cf.key) + '» من هذا البوت؟ (سيعود الأمر لقيمة الأصل عند الحفظ)')) return;
+        const orig = originalValueForField(cf.key);
+        if (orig !== undefined) setPath(cfg, cf.key, clone(orig));
+        else clearPath(cfg, cf.key);
+        added.splice(Number(row.dataset.cfIdx), 1);
+        markBotDirty(); renderBotCustomFields(); renderBotAddFields();
+      });
+    });
+  }
+
   async function saveBotPanel() {
     if (!botPanel.id || !botPanel.cfg) { toast('افتح بوتاً أولاً', true); return; }
     const btn = $('#btnBotpSave'); if (btn) btn.disabled = true;
     try {
       applyBotPanelStatic();
+      applyCustomFieldsToCfg(botPanel.cfg);
       const cfg = clone(botPanel.cfg);
       const id = botPanel.id;
       const name = (($('#botpName') ? $('#botpName').value.trim() : '') || botPanel.data.name || id);
@@ -1290,6 +1576,8 @@
     renderBotCommands();
     renderBotDestinations();
     renderBotDances();
+    renderBotAddFields();
+    renderBotCustomFields();
   }
 
   function renderBotCommands() {

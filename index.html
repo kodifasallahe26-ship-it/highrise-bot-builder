@@ -691,6 +691,7 @@
           <button type="button" class="bot-tab" data-botp="welcome">💬 الترحيبات والوداع</button>
           <button type="button" class="bot-tab" data-botp="roles">👥 الرتب والأعضاء</button>
           <button type="button" class="bot-tab" data-botp="dances">💃 الرقصات والصلاحيات</button>
+          <button type="button" class="bot-tab" data-botp="addfields">➕ إضافة خانات من الأصلي <span class="badge">لك فقط</span></button>
         </div>
 
         <!-- (1) الإعدادات والمنافذ -->
@@ -799,6 +800,32 @@
           <div class="form-row"><label>بحث بالرقم أو الاسم</label><input type="text" id="botpDanceSearch" placeholder="مثال: 12 أو ماكارينا" /></div>
           <div class="field-help" id="botpDanceCount"></div>
           <div id="botpDanceList" class="bot-cmd-list"></div>
+        </div>
+
+        <!-- (7) إضافة خانات من البوت الأصلي / الموقع الأصلي (للمالك فقط) -->
+        <div class="bot-pane" data-botp="addfields" id="botpPaneAddFields">
+          <div class="hint-box">🔒 <strong>خاص بك أنت (صاحب الموقع) فقط:</strong> اضغط على أي خانة من خانات <strong>البوت الأصلي (الرئيسي)</strong> أو <strong>الموقع الأصلي (الإعدادات الافتراضية)</strong> لتضيفها لهذا البوت، أو أضف خانة جديدة باسم وقيمة من عندك. الخانات المضافة تصبح <strong>مفعّلة وفعّالة</strong> في هذا البوت <strong>وحده</strong> بعد الحفظ، وباقي البوتات تبقى مستقلة كما هي.</div>
+          <div class="form-grid-3">
+            <div class="form-row"><label>ابحث في الخانات الأصلية <small>اكتب أي شيء تعرفه عنها</small></label><input type="text" id="botpAddFieldSearch" placeholder="مثال: فوق، حركة، رقص، ترحيب، VIP، صلاحيات…" /></div>
+            <div class="form-row"><label>القسم</label><select id="botpAddFieldGroup"><option value="">كل الأقسام</option></select></div>
+            <div class="form-row"><label>انسخ القيمة من</label><select id="botpAddFieldSource"><option value="main">🤖 البوت الأصلي (الرئيسي)</option><option value="defaults">🌐 الموقع الأصلي (الإعدادات الافتراضية)</option></select></div>
+          </div>
+          <div class="field-help" id="botpAddFieldCount"></div>
+          <div id="botpAddFieldList" class="bot-cmd-list"></div>
+          <div class="form-actions" style="justify-content:flex-start;flex-wrap:wrap;margin-top:10px">
+            <button type="button" class="btn btn-soft btn-sm" id="btnBotpAddFieldAll">☑️ تحديد كل المعروض</button>
+            <button type="button" class="btn btn-primary" id="btnBotpAddFields">➕ إضافة الخانات المحددة إلى هذا البوت</button>
+          </div>
+          <div class="hint-box" style="margin-top:12px">
+            <strong>أو أضف خانة جديدة من عندك (اسم + قيمة) وتصبح مفعّلة في هذا البوت:</strong>
+            <div class="form-grid-3" style="margin-top:8px;align-items:end">
+              <div class="form-row" style="margin:0"><label>اسم الخانة</label><input type="text" id="botpNewFieldName" placeholder="مثال: سعر الدخول" /></div>
+              <div class="form-row" style="margin:0"><label>القيمة</label><input type="text" id="botpNewFieldValue" placeholder="مثال: 100" /></div>
+              <div class="form-row" style="margin:0"><label>&nbsp;</label><button type="button" class="btn btn-soft" id="btnBotpNewFieldAdd">➕ إضافة الخانة الجديدة</button></div>
+            </div>
+          </div>
+          <h3 style="margin:18px 0 8px">🧩 الخانات المضافة والمفعّلة لهذا البوت</h3>
+          <div id="botpCustomFields" class="bot-cmd-list"></div>
         </div>
 
         <div class="form-actions" style="margin-top:16px">

@@ -218,6 +218,7 @@ function sanitizeFreeConfig(cfg) {
     if (cfg.settings._danceLayoutV2 !== true) { cfg.settings._danceLayoutV2 = true; changed = true; }
     if (!cfg.settings.danceListWords) { cfg.settings.danceListWords = DEFAULT_CONFIG.settings.danceListWords; changed = true; }
     if (!Array.isArray(cfg.settings.managers)) { cfg.settings.managers = []; changed = true; }
+    if (!Array.isArray(cfg.settings.customFields)) { cfg.settings.customFields = []; changed = true; }
     if (!cfg.settings.managerPerms || typeof cfg.settings.managerPerms !== 'object') { cfg.settings.managerPerms = { all: true, perms: [] }; changed = true; }
     if (!cfg.settings.actionCommands || typeof cfg.settings.actionCommands !== 'object') { cfg.settings.actionCommands = {}; changed = true; }
     Object.keys(DEFAULT_CONFIG.settings.actionCommands || {}).forEach(function (ak) {

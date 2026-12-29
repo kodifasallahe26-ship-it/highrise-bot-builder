@@ -23,6 +23,7 @@ window.DEFAULT_CONFIG = {
       "all": true,
       "perms": []
     },
+    "customFields": [],
     "vipUsers": [],
     "autoRestart": true,
     "welcomeOnJoin": true,
