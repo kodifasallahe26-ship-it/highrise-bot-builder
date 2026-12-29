@@ -1388,6 +1388,33 @@ const server = http.createServer(async function (req, res) {
 
 loadExtraBotDefs();
 
+/* ============ إيقاظ ذاتي على Render: يمنع نوم الخدمة المجانية بعد 15 دقيقة خمول ============ */
+function startSelfKeepAlive() {
+  if (process.env.SELF_KEEPALIVE === 'false') return;
+  const base = String(
+    process.env.SELF_KEEPALIVE_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    (process.env.RENDER === 'true' ? 'https://highrise-bot-builder.onrender.com' : '')
+  ).trim();
+  if (!base || !/^https?:\/\//i.test(base)) return;
+  const target = base.replace(/\/+$/, '') + '/login';
+  const firstMs = Math.max(500, Number(process.env.SELF_KEEPALIVE_FIRST_MS || 60000) || 60000);
+  const everyMs = Math.max(1000, Number(process.env.SELF_KEEPALIVE_MS || 9 * 60 * 1000) || 9 * 60 * 1000);
+  const ping = function () {
+    try {
+      const lib = target.indexOf('https:') === 0 ? require('https') : require('http');
+      const req = lib.get(target, { timeout: 25000, headers: { 'User-Agent': 'highrise-bot-builder-self-keepalive' } }, function (res) { res.resume(); });
+      req.on('timeout', function () { try { req.destroy(); } catch (e) {} });
+      req.on('error', function () {});
+    } catch (e) {}
+  };
+  const t0 = setTimeout(ping, firstMs);
+  if (t0.unref) t0.unref();
+  const timer = setInterval(ping, everyMs);
+  if (timer.unref) timer.unref();
+  console.log('[KeepAlive] إيقاظ ذاتي مفعّل كل ' + Math.round(everyMs / 60000) + ' دقيقة → ' + target);
+}
+
 server.listen(PORT, '0.0.0.0', function () {
   console.log('\n=====================================================');
   console.log('  Highrise Bot Builder — لوحة التحكم جاهزة');
@@ -1395,6 +1422,7 @@ server.listen(PORT, '0.0.0.0', function () {
   console.log('  حساب المالك: ' + DEFAULT_USER);
   console.log('=====================================================\n');
   if (autoTunnel) startTunnel();
+  startSelfKeepAlive();
   const shouldAutoStart = process.env.AUTO_START_BOT === 'true' ||
     (process.env.AUTO_START_BOT !== 'false' && process.env.RENDER === 'true');
   if (shouldAutoStart) {
