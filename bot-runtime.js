@@ -1088,13 +1088,12 @@
     // Highrise يتجاهل طلب EmoteRequest إذا وصل قبل انتهاء نفس الرقصة الجارية (الطلب الاستباقي
     // يُرفض بصمت فيظهر وقوف طويل حتى الجولة التالية). لذلك نُعيد الإرسال بعد انتهاء مدة الحركة
     // فعلياً بهامش صغير جداً (مثل SDK الرسمي: "repeats an emote after its duration ends").
-    const DANCE_TAIL_MS = 50;        // هامش صغير بعد نهاية الحركة لضمان قبول الطلب الجديد فوراً
-    const DANCE_CONFIRM_WAIT_MS = 700; // انتظار حدث EmoteEvent لتأكيد بدء الحركة فعلياً قبل الجدولة التالية
+    const DANCE_TAIL_MS = 60;        // هامش صغير جداً بعد نهاية الحركة لضمان قبول الطلب الجديد فوراً
+    const DANCE_CONFIRM_WAIT_MS = 650; // انتظار حدث EmoteEvent لتأكيد بدء الحركة فعلياً (إن كان مدعوماً)
     const DANCE_MIN_INTERVAL_MS = 500;
     const DANCE_RESET_EMOTE = 'idle';
     let lastLoopStatusAt = 0;
     let botEmoteEventsSupported = null; // null=غير معروف، true=تصل أحداث بدء الحركة، false=نعتمد على المدة فقط
-    let emoteEventMissStreak = 0;
 
     function rememberSentEmote(rid, emoteId, userId, isReset) {
       if (!rid) return;
@@ -1241,8 +1240,8 @@
       }
       if (!l) return;
       // تأكيد بدء الحركة فعلياً: ابدأ العد من الآن حتى لا يتوقف الإرسال التالي قبل انتهائها
+      if (botEmoteEventsSupported !== true) log('✅ تأكيد بدء الحركة من Highrise — التكرار صار من لحظة البدء الفعلية');
       botEmoteEventsSupported = true;
-      emoteEventMissStreak = 0;
       l.expectingStart = false;
       l.startedAt = Date.now();
       l.confirmedAt = Date.now();
@@ -1272,13 +1271,18 @@
           danceLoops.delete(key);
           return;
         }
-        // إن انتهت مهلة التأكيد ولم يصل EmoteEvent فالطلب السابق تُجوهل (كان قبل نهاية الحركة) — نعيد الإرسال
+        // انتهت مهلة التأكيد ولم يصل EmoteEvent: Highrise لا يرسل هذا الحدث لرقصات البوت،
+        // فلا نعيد الإرسال الآن (سيرفضه السيرفر لأن الحركة ما زالت جارية ويسبب وقوفاً طويلاً)،
+        // بل نكمل الجدولة الزمنية العادية: الإرسال التالي بعد انتهاء مدة الحركة الحالية بهامش صغير جداً.
         if (cur.expectingStart && botEmoteEventsSupported !== true) {
-          emoteEventMissStreak++;
-          if (emoteEventMissStreak >= 3) {
+          if (botEmoteEventsSupported === null) {
             botEmoteEventsSupported = false;
-            log('ℹ️ تكرار الرقص يعتمد على المدة الزمنية (أحداث EmoteEvent غير متاحة)');
+            log('ℹ️ تكرار الرقص يعتمد على المدة الزمنية (أحداث EmoteEvent غير متاحة) — بلا فجوات');
           }
+          cur.expectingStart = false;
+          const remain = (cur.lastSentAt || Date.now()) + danceIntervalMs(cur.emoteId) - Date.now();
+          armDanceTimer(cur, remain);
+          return;
         }
         const mapped = resolveLoopEmote(cur.origEmoteId);
         cur.emoteId = mapped;
