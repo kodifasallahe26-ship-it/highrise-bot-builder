@@ -80,6 +80,7 @@
     let stopped = false;
     let retry = 0;
     let stickySaveTimer = null;
+    let botStickyRestoreUntil = 0; // أثناء استعادة مكان البوت بعد الاتصال لا نحفظ أحداث الحركة المؤقتة
 
     // استعادة أماكن العودة المحفوظة (تثبيت مكان الرجوع بعد الخروج) من الإعدادات
     try {
@@ -1084,15 +1085,16 @@
     }
 
     // ===== الرقصات المكررة بلا نهاية + إيقاف فوري حقيقي =====
-    // رقصات Highrise تُرسل كطلب EmoteRequest لكل جولة. نعيد الإرسال قبل نهاية الحركة بقليل
-    // (مثل إعادة التشغيل الاستباقية) حتى لا تظهر فجوة توقف بين الجولات، ونعيد المحاولة دائماً
-    // عند أي خطأ/انقطاع بدل أن تموت الحلقة.
-    const DANCE_LEAD_MIN_MS = 500;   // أدنى هامش تجديد استباقي: لا يبدأ التكرار التالي قبل انتهاء الحركة الحالية إطلاقاً
-    const DANCE_LEAD_MAX_MS = 1800;  // أقصى هامش للرقصات الطويلة القريبة من 22 ثانية (~8%)
-    const DANCE_LEAD_RATIO = 0.085;
+    // Highrise يتجاهل طلب EmoteRequest إذا وصل قبل انتهاء نفس الرقصة الجارية (الطلب الاستباقي
+    // يُرفض بصمت فيظهر وقوف طويل حتى الجولة التالية). لذلك نُعيد الإرسال بعد انتهاء مدة الحركة
+    // فعلياً بهامش صغير جداً (مثل SDK الرسمي: "repeats an emote after its duration ends").
+    const DANCE_TAIL_MS = 50;        // هامش صغير بعد نهاية الحركة لضمان قبول الطلب الجديد فوراً
+    const DANCE_CONFIRM_WAIT_MS = 700; // انتظار حدث EmoteEvent لتأكيد بدء الحركة فعلياً قبل الجدولة التالية
     const DANCE_MIN_INTERVAL_MS = 500;
     const DANCE_RESET_EMOTE = 'idle';
     let lastLoopStatusAt = 0;
+    let botEmoteEventsSupported = null; // null=غير معروف، true=تصل أحداث بدء الحركة، false=نعتمد على المدة فقط
+    let emoteEventMissStreak = 0;
 
     function rememberSentEmote(rid, emoteId, userId, isReset) {
       if (!rid) return;
@@ -1152,21 +1154,14 @@
       return 3200;
     }
 
-    // الهامش الاستباقي يتناسب مع مدة الحركة: قصير للرقصات القصيرة وكبير للطويلة (15-22 ثانية)
-    // حتى لا يُقطع أي جزء من الرقصة وتظل الحركة مستمرة بلا أي توقف بين الجولات.
-    function danceLeadMs(durationMs) {
-      const customLead = Number(settings.danceLeadMs);
-      if (Number.isFinite(customLead) && customLead >= 0) return Math.round(customLead);
-      return Math.min(DANCE_LEAD_MAX_MS, Math.max(DANCE_LEAD_MIN_MS, Math.round(durationMs * DANCE_LEAD_RATIO)));
-    }
-
-    // الفاصل بين كل إرسال والذي يليه: المدة الكاملة للحركة ناقص الهامش المناسب حتى تُستأنف الرقصة
-    // قبل أن تنتهي فعلياً (بلا لحظة توقف). إن حدّد المالك settings.danceRepeatMs (>=1000ms) يُحترم كما هو.
+    // الفاصل بين كل إرسال والذي يليه: المدة الكاملة للحركة + هامش صغير بعد انتهائها.
+    // إرسال الطلب قبل نهاية الحركة يجعل Highrise يتجاهله فتتوقف الرقصة لثوانٍ (وضعية الوقوف).
+    // إن حدّد المالك settings.danceRepeatMs (>=1000ms) يُحترم كما هو.
     function danceIntervalMs(emoteId) {
       const custom = Number(settings.danceRepeatMs);
       if (Number.isFinite(custom) && custom >= 1000) return Math.round(custom);
       const dur = emoteDurationMs(emoteId);
-      return Math.max(DANCE_MIN_INTERVAL_MS, dur - danceLeadMs(dur));
+      return Math.max(DANCE_MIN_INTERVAL_MS, dur + DANCE_TAIL_MS);
     }
 
     // يتبع سلسلة الاستبدال (orig -> free1 -> free2 ...) مع حماية من الدوران اللانهائي
@@ -1197,6 +1192,69 @@
       cur.timer = setTimeout(function () { danceTick(rec.userId, rec.gen); }, Math.max(80, Math.round(delay || 0)));
     }
 
+    function hasCustomDanceRepeat() {
+      const custom = Number(settings.danceRepeatMs);
+      return Number.isFinite(custom) && custom >= 1000 ? Math.round(custom) : 0;
+    }
+
+    // جدولة الإرسال التالي بعد إرسال EmoteRequest:
+    // إن وصل حدث EmoteEvent (بدء الحركة فعلياً من السيرفر) نُعيد الجدولة من لحظة البدء + المدة الكاملة.
+    // إن لم يصل بعد DANCE_CONFIRM_WAIT_MS نعيد الإرسال (السيرفر تجاهل الطلب السابق) بدل انتظار مدة كاملة.
+    function armAfterSend(rec, rid) {
+      if (!rec) return;
+      const cur = danceLoops.get(rec.userId);
+      if (!cur || cur.gen !== rec.gen) return;
+      if (!rid) { cur.expectingStart = false; armDanceTimer(cur, 800); return; }
+      const customRepeat = hasCustomDanceRepeat();
+      if (customRepeat) { cur.expectingStart = false; armDanceTimer(cur, customRepeat); return; }
+      if (botEmoteEventsSupported === false) {
+        cur.expectingStart = false;
+        armDanceTimer(cur, danceIntervalMs(cur.emoteId));
+        return;
+      }
+      cur.expectingStart = true;
+      cur.awaitStartedAt = Date.now();
+      armDanceTimer(cur, DANCE_CONFIRM_WAIT_MS);
+    }
+
+    function handleEmoteEvent(data) {
+      if (!data || !data.user || !botUserId) return;
+      const eid = String(data.emote_id || '');
+      if (!eid) return;
+      const performerId = data.user.id ? String(data.user.id) : '';
+      const receiverId = data.receiver && data.receiver.id ? String(data.receiver.id) : '';
+      const botKey = String(botUserId);
+      // الحدث يخص البوت إذا كان هو المؤدي (user) أو المستقبل (receiver) — نتجاهل رقصات اللاعبين العاديين
+      let targetKey = '';
+      if (performerId === botKey && receiverId) targetKey = receiverId;
+      else if (receiverId === botKey && performerId) targetKey = performerId;
+      else if (performerId === botKey) targetKey = botKey;
+      if (!targetKey) return;
+      let l = null;
+      const cand = danceLoops.get(targetKey);
+      if (cand && String(cand.emoteId) === eid) l = cand;
+      if (!l) {
+        // احتياط: بعض الأحداث قد لا تحمل receiver — نطابق الحلقة الوحيدة المعلّقة على نفس الإيموت
+        let found = null, count = 0;
+        danceLoops.forEach(function (v) { if (v && v.expectingStart && String(v.emoteId) === eid) { found = v; count++; } });
+        if (count === 1) l = found;
+      }
+      if (!l) return;
+      // تأكيد بدء الحركة فعلياً: ابدأ العد من الآن حتى لا يتوقف الإرسال التالي قبل انتهائها
+      botEmoteEventsSupported = true;
+      emoteEventMissStreak = 0;
+      l.expectingStart = false;
+      l.startedAt = Date.now();
+      l.confirmedAt = Date.now();
+      l.period = emoteDurationMs(l.emoteId);
+      armDanceTimer(l, danceIntervalMs(l.emoteId));
+      const nowTick = Date.now();
+      if (nowTick - lastLoopStatusAt > 1500) {
+        lastLoopStatusAt = nowTick;
+        try { notifyStatus(); } catch (e) {}
+      }
+    }
+
     function danceTick(userId, gen) {
       const key = String(userId);
       const cur = danceLoops.get(key);
@@ -1214,14 +1272,21 @@
           danceLoops.delete(key);
           return;
         }
+        // إن انتهت مهلة التأكيد ولم يصل EmoteEvent فالطلب السابق تُجوهل (كان قبل نهاية الحركة) — نعيد الإرسال
+        if (cur.expectingStart && botEmoteEventsSupported !== true) {
+          emoteEventMissStreak++;
+          if (emoteEventMissStreak >= 3) {
+            botEmoteEventsSupported = false;
+            log('ℹ️ تكرار الرقص يعتمد على المدة الزمنية (أحداث EmoteEvent غير متاحة)');
+          }
+        }
         const mapped = resolveLoopEmote(cur.origEmoteId);
         cur.emoteId = mapped;
         cur.period = emoteDurationMs(mapped);
         cur.ticks = (cur.ticks || 0) + 1;
         cur.lastSentAt = Date.now();
-        playEmote(mapped, cur.userId);
-        // الجدولة التالية تُحسب من لحظة الإرسال الحالية (بلا تراكم تأخير الشبكة)
-        armDanceTimer(cur, danceIntervalMs(mapped));
+        const rid = playEmote(mapped, cur.userId);
+        armAfterSend(cur, rid);
         // تحديث حالة اللوحة (عدد الحلقات النشطة وعدد الجولات) بوتيرة مخففة جداً لرؤية التكرار الحي
         const nowTick = Date.now();
         if (nowTick - lastLoopStatusAt > 1500) {
@@ -1252,7 +1317,7 @@
       };
       danceLoops.set(key, rec);
       const rid = playEmote(send0, key);
-      armDanceTimer(rec, rid ? danceIntervalMs(send0) : 800);
+      armAfterSend(rec, rid);
       lastLoopStatusAt = Date.now();
       try { notifyStatus(); } catch (e) {}
     }
@@ -1316,6 +1381,7 @@
       stopDanceForUser(userId, { reset: false }); // الانتقال نفسه يلغي الحركة الجارية — لا حاجة لإيموت idle هنا
       teleport(userId, d);
       positions.set(userId, d);
+      maybeSetBotSticky(userId, d); // مكان البوت نفسه يُحفظ دائماً
       // أمر انتقال للاعب آخر: أي شخص منقول لأي مكان يتجه تلقائياً إلى نفس اتجاه اللاعب الذي أمر بالانتقال
       if (o.sourceFacing && o.sourceId && String(o.sourceId) !== String(userId)) {
         pickFacingForUser(userId, o.sourceFacing, o.sourceId);
@@ -1416,6 +1482,11 @@
         return;
       }
       positions.set(uid, { x: validCoord(p.x), y: validCoord(p.y), z: validCoord(p.z), facing: cleanFacing(p.facing) });
+      // تتبّع آخر مكان حقيقي للبوت أولاً بأول (بعد انتهاء نافذة الاستعادة) حتى يرجع له عند
+      // الإيقاف/التشغيل أو أي إعادة اتصال، وليس فقط عند نقله بأمر انتقال.
+      if (String(uid) === String(botUserId) && Date.now() >= botStickyRestoreUntil) {
+        try { maybeSetBotSticky(uid, positions.get(uid)); } catch (e) {}
+      }
     }
 
     async function ensurePosition(userId) {
@@ -1597,16 +1668,26 @@
       }, 140);
       return spot;
     }
+    function saveStickySpotsNow() {
+      try {
+        const out = {};
+        stickySpots.forEach(function (sp, uid) { out[uid] = { x: sp.x, y: sp.y, z: sp.z, facing: sp.facing, by: sp.by || '', byName: sp.byName || '', at: sp.at || Date.now() }; });
+        settings.stickySpots = out;
+        persistConfig();
+      } catch (e) {}
+    }
+    function flushStickySpots() {
+      if (stickySaveTimer) {
+        clearTimeout(stickySaveTimer);
+        stickySaveTimer = null;
+        saveStickySpotsNow();
+      }
+    }
     function persistStickySpotsSoon() {
       if (stickySaveTimer) return;
       stickySaveTimer = setTimeout(function () {
         stickySaveTimer = null;
-        try {
-          const out = {};
-          stickySpots.forEach(function (sp, uid) { out[uid] = { x: sp.x, y: sp.y, z: sp.z, facing: sp.facing, by: sp.by || '', byName: sp.byName || '', at: sp.at || Date.now() }; });
-          settings.stickySpots = out;
-          persistConfig();
-        } catch (e) {}
+        saveStickySpotsNow();
       }, 600);
     }
     // مكان عودة البوت فقط (بوت الحساب نفسه): عند إعادة اتصاله/دخوله يرجع لآخر مكان نُقل إليه
@@ -1618,6 +1699,7 @@
     function maybeSetBotSticky(userId, pos, byUser) {
       const key = botKeyOf(userId);
       if (!key || !pos) return;
+      if (Date.now() < botStickyRestoreUntil) return; // لا نكتب فوق المكان المحفوظ أثناء استعادته
       stickySpots.clear(); // مكان واحد فقط للبوت
       stickySpots.set(key, { x: validCoord(pos.x), y: validCoord(pos.y), z: validCoord(pos.z), facing: cleanFacing(pos.facing), by: byUser && byUser.id || '', byName: byUser && byUser.username || '', at: Date.now() });
       persistStickySpotsSoon();
@@ -1697,6 +1779,7 @@
       pickFacingForUser(target.id, callerPos.facing, caller.id);
       teleport(target.id, dest);
       positions.set(target.id, dest);
+      maybeSetBotSticky(target.id, dest, caller); // إن كان المجلوب هو البوت نفسه نحفظ مكانه الجديد
       log('📥 جلب ' + (target.username || target.id) + ' إلى نفس مكان ' + caller.username + ' بالضبط (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
       sendChat(withColor('📥 جلبت ' + target.username + ' عندك بالضبط ✅', 'fetch'), caller.id);
       sendChat(withColor('📥 ' + caller.username + ' أحضرك إلى مكانه بالضبط — اكتب «ارجاع» للعودة إلى مكانك السابق', 'fetch'), target.id);
@@ -2597,6 +2680,7 @@
           notifyStatus();
           refreshPositions(true);
           pruneStickyToBot(); // تنظيف أي أماكن محفوظة قديمة للاعبين — البوت فقط
+          botStickyRestoreUntil = Date.now() + 4500; // لا نحفظ أحداث الدخول/الحركة المؤقتة قبل اكتمال الاستعادة
           scheduleBotStickyRestore(); // إعادة البوت لمكانه المحفوظ بعد أي إعادة اتصال
           break;
         case 'ChatEvent':
@@ -2611,6 +2695,9 @@
           break;
         case 'UserLeftEvent':
           handleUserLeft(data);
+          break;
+        case 'EmoteEvent':
+          handleEmoteEvent(data);
           break;
         case 'Error': {
           const errText = String(data.message || data.error || '');
@@ -2654,8 +2741,8 @@
                   l.period = emoteDurationMs(replaceId);
                   l.lastSentAt = Date.now();
                   anyLoop = true;
-                  playEmote(replaceId, uid); // نرسل البديل فوراً بدل الانتظار لنهاية الحلقة
-                  armDanceTimer(l, danceIntervalMs(replaceId));
+                  const swapRid = playEmote(replaceId, uid); // نرسل البديل فوراً بدل الانتظار لنهاية الحلقة
+                  armAfterSend(l, swapRid);
                 });
                 if (!anyLoop) {
                   // لا حلقة نشطة الآن (ربما انتهت أو توقفت): نتذكر الاستبدال فقط للطلبات القادمة
@@ -2820,6 +2907,7 @@
       danceLoops.clear();
       pendingActionTimers.forEach(function (arr) { arr.forEach(function (t) { clearTimeout(t); }); });
       pendingActionTimers.clear();
+      flushStickySpots(); // حفظ آخر مكان للبوت فوراً قبل الإيقاف حتى يعود إليه عند التشغيل
       cleanup();
       if (typeof process !== 'undefined' && process.removeListener) {
         try { process.removeListener('SIGINT', onSigInt); process.removeListener('SIGTERM', onSigTerm); } catch (e) {}

@@ -1450,6 +1450,8 @@ const server = http.createServer(async function (req, res) {
         }
         const prevOwnerCfg = loadAccount(user);
         body.config.settings = Object.assign({}, prevOwnerCfg.settings || {}, body.config.settings || {});
+        // مكان عودة البوت يُدار من داخل اللعبة فقط — لا تدعه لقطة لوحة قديمة تمسحه
+        body.config.settings.stickySpots = Object.assign({}, (prevOwnerCfg.settings && prevOwnerCfg.settings.stickySpots) || {});
         body.config.movement = Object.assign({}, prevOwnerCfg.movement || {}, body.config.movement || {});
         body.config.settings.actionCommands = Object.assign({}, (prevOwnerCfg.settings && prevOwnerCfg.settings.actionCommands) || {}, (body.config.settings && body.config.settings.actionCommands) || {});
         if (body.config.movement.teleportEmote === undefined) body.config.movement.teleportEmote = false;
@@ -1615,6 +1617,7 @@ const server = http.createServer(async function (req, res) {
           next.bot.token = String((incoming.bot && incoming.bot.token) || '').trim() || prev.bot.token || '';
           next.bot.roomId = String((incoming.bot && incoming.bot.roomId) || '').trim() || prev.bot.roomId || '';
           next.settings = Object.assign({}, prev.settings || {}, next.settings || {});
+          next.settings.stickySpots = Object.assign({}, (prev.settings && prev.settings.stickySpots) || {});
           next.settings.actionCommands = Object.assign({}, (prev.settings && prev.settings.actionCommands) || {}, (next.settings && next.settings.actionCommands) || {});
           next.movement = Object.assign({}, prev.movement || {}, next.movement || {});
           if (next.movement.teleportEmote === undefined) next.movement.teleportEmote = false;
@@ -1641,6 +1644,8 @@ const server = http.createServer(async function (req, res) {
         next.bot = Object.assign({}, base.bot || {}, next.bot || {}, { name: def.name, ownerUsername: base.bot && base.bot.ownerUsername });
         delete next.bot.token; delete next.bot.roomId;
         next.settings = Object.assign({}, base.settings || {}, next.settings || {});
+        // مكان عودة هذا البوت يُدار من داخل اللعبة فقط — لا تدعه لقطة لوحة قديمة تمسحه
+        next.settings.stickySpots = Object.assign({}, (def.overrides && def.overrides.settings && def.overrides.settings.stickySpots) || {});
         next.movement = Object.assign({}, base.movement || {}, next.movement || {});
         def.overrides = computeBotOverrides(base, next);
         saveExtraBotDefs();
