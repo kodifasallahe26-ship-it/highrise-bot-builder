@@ -1591,7 +1591,6 @@
       try { resetEmoteNow(uid); } catch (e) {}
       teleport(uid, spot);
       positions.set(uid, { x: spot.x, y: spot.y, z: spot.z, facing: spot.facing });
-      setStickySpot(uid, spot, byUser);
       setTimeout(function () {
         const j = jailedUsers.get(uid);
         if (j) teleport(uid, { x: j.x, y: j.y, z: j.z, facing: j.facing });
@@ -1610,11 +1609,40 @@
         } catch (e) {}
       }, 600);
     }
-    function setStickySpot(userId, pos, byUser) {
-      if (!userId || !pos) return;
-      const uid = String(userId);
-      stickySpots.set(uid, { x: validCoord(pos.x), y: validCoord(pos.y), z: validCoord(pos.z), facing: cleanFacing(pos.facing), by: byUser && byUser.id || '', byName: byUser && byUser.username || '', at: Date.now() });
+    // مكان عودة البوت فقط (بوت الحساب نفسه): عند إعادة اتصاله/دخوله يرجع لآخر مكان نُقل إليه
+    // لا يُطبَّق على أي لاعب ولا حتى المالك
+    function botKeyOf(userId) {
+      if (!botUserId || userId == null) return null;
+      return String(userId) === String(botUserId) ? String(botUserId) : null;
+    }
+    function maybeSetBotSticky(userId, pos, byUser) {
+      const key = botKeyOf(userId);
+      if (!key || !pos) return;
+      stickySpots.clear(); // مكان واحد فقط للبوت
+      stickySpots.set(key, { x: validCoord(pos.x), y: validCoord(pos.y), z: validCoord(pos.z), facing: cleanFacing(pos.facing), by: byUser && byUser.id || '', byName: byUser && byUser.username || '', at: Date.now() });
       persistStickySpotsSoon();
+    }
+    function pruneStickyToBot() {
+      if (!botUserId) return;
+      let changed = false;
+      stickySpots.forEach(function (_sp, uid) { if (String(uid) !== String(botUserId)) { stickySpots.delete(uid); changed = true; } });
+      if (changed) persistStickySpotsSoon();
+    }
+    function applyBotStickyOnce(label) {
+      if (!botUserId || !ws || ws.readyState !== 1) return false;
+      const sp = stickySpots.get(String(botUserId));
+      if (!sp) return false;
+      const dest = { x: validCoord(sp.x), y: validCoord(sp.y), z: validCoord(sp.z), facing: cleanFacing(sp.facing) };
+      stopDanceLoop(String(botUserId));
+      teleport(String(botUserId), dest);
+      positions.set(String(botUserId), dest);
+      if (label) log('📍 إعادة البوت إلى مكانه المحفوظ (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
+      return true;
+    }
+    function scheduleBotStickyRestore() {
+      [500, 1500, 3200].forEach(function (ms, i) {
+        setTimeout(function () { applyBotStickyOnce(i === 0); }, ms);
+      });
     }
     function clearStickySpot(userId) {
       if (!userId) return;
@@ -1669,7 +1697,6 @@
       pickFacingForUser(target.id, callerPos.facing, caller.id);
       teleport(target.id, dest);
       positions.set(target.id, dest);
-      setStickySpot(target.id, dest, caller); // المكان الذي وُضع فيه = مكان عودته التلقائية كلما خرج ودخل
       log('📥 جلب ' + (target.username || target.id) + ' إلى نفس مكان ' + caller.username + ' بالضبط (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
       sendChat(withColor('📥 جلبت ' + target.username + ' عندك بالضبط ✅', 'fetch'), caller.id);
       sendChat(withColor('📥 ' + caller.username + ' أحضرك إلى مكانه بالضبط — اكتب «ارجاع» للعودة إلى مكانك السابق', 'fetch'), target.id);
@@ -1714,7 +1741,6 @@
       teleport(targetId, dest);
       positions.set(targetId, dest);
       savedSpots.delete(targetId);
-      setStickySpot(targetId, dest, caller);
       log('↩️ إرجاع ' + targetName + ' إلى موقعه السابق (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
       sendChat(withColor('↩️ رجّعت ' + (targetName || 'اللاعب') + ' إلى مكانه السابق ✅', 'return'), caller.id);
       emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'return', name: targetName, ok: true });
@@ -1843,7 +1869,6 @@
       pickFacingForUser(fromUser.id, (callerPosForFacing && callerPosForFacing.facing) || destPos.facing, caller.id);
       teleport(fromUser.id, dest);
       positions.set(fromUser.id, dest);
-      setStickySpot(fromUser.id, dest, caller); // يعود لهذا المكان تلقائياً كلما خرج ودخل
       log('🚚 خذ: ' + caller.username + ' نقل ' + fromUser.username + ' إلى ' + toUser.username + ' (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
       sendChat(withColor('🚚 تم نقل ' + fromUser.username + ' إلى ' + toUser.username + ' ✅', 'take'), caller.id);
       sendChat(withColor('🚚 ' + caller.username + ' نقلك إلى مكان ' + toUser.username + ' — اكتب «ارجاع» للعودة إلى مكانك السابق', 'take'), fromUser.id);
@@ -1927,7 +1952,6 @@
         if (back) {
           teleport(target.id, back);
           positions.set(target.id, { x: validCoord(back.x), y: validCoord(back.y), z: validCoord(back.z), facing: cleanFacing(back.facing) });
-          setStickySpot(target.id, back, caller);
         }
       }
       // إن كان مكان الرجوع المحفوظ (sticky) هو نفس مكان التثبيت نبقيه، وإلا نحدّثه ليشمل مكانه الآن
@@ -2319,7 +2343,8 @@
       if (recentJoins.get(uid) && now - recentJoins.get(uid) < 4000) return; // منع تكرار الترحيب لو تكرر الحدث
       recentJoins.set(uid, now);
       if (recentJoins.size > 300) { const k = recentJoins.keys().next().value; recentJoins.delete(k); }
-      // ترتيب أولويات العودة عند الدخول: المسجون → المثبّت → المكان المحفوظ (آخر مكان نُقل إليه)
+      // ترتيب أولويات العودة عند الدخول: المسجون → المثبّت فقط
+      // (مكان العودة المحفوظ يخص البوت نفسه فقط — لا يُطبَّق على أي لاعب ولا حتى المالك)
       const applyOnJoin = function () {
         if (jailedUsers.has(uid)) {
           const j = jailedUsers.get(uid);
@@ -2332,14 +2357,6 @@
           teleport(uid, { x: f.x, y: f.y, z: f.z, facing: f.facing });
           positions.set(uid, { x: f.x, y: f.y, z: f.z, facing: f.facing });
           return;
-        }
-        const sp = stickySpots.get(uid);
-        if (sp) {
-          const dest = { x: sp.x, y: sp.y, z: sp.z, facing: sp.facing };
-          stopDanceLoop(uid);
-          teleport(uid, dest);
-          positions.set(uid, dest);
-          log('📍 إعادة ' + (data.user.username || uid) + ' تلقائياً إلى مكانه المحفوظ (' + sp.x + ',' + sp.y + ',' + sp.z + ')');
         }
       };
       // نطبّقها مباشرة وبعد لحظة قصيرة لأن Highrise قد يرسل موقع الدخول الافتراضي (الرسبن) متأخراً
@@ -2488,7 +2505,7 @@
           };
           // انتقال مباشر فوري: حزمة TeleportRequest واحدة إلى نفس الإحداثيات المحفوظة بلا أي صعود/هبوط تدريجي
           directTeleport(user.id, dest);
-          setStickySpot(user.id, dest, user); // يعود لهذا المكان تلقائياً كلما خرج ودخل
+          maybeSetBotSticky(user.id, dest, user); // يُحفظ مكان العودة للبوت فقط — لا يُطبَّق على اللاعبين ولا المالك
           // إيموت الانتقال اختياري فقط عند تفعيله صراحة (لا نشغّل رقصة 11 ثانية تلقائياً)
           if (moveCfg.teleportEmote === true && moveCfg.teleportEmoteId) { stopDanceLoop(user.id); playEmote(moveCfg.teleportEmoteId, user.id); }
           if (cmd.ref.reply && settings.teleportReply !== false) reply(cmd.ref.reply, user, false, 'teleport');
@@ -2505,7 +2522,7 @@
               stopDanceLoop(user.id);
               teleport(user.id, dest);
               positions.set(user.id, dest);
-              setStickySpot(user.id, dest, user);
+              maybeSetBotSticky(user.id, dest, user);
               reply(isUp ? '⬆️ تم رفعك خطوة للأعلى ✅' : '⬇️ تم تنزيلك خطوة للأسفل ✅', user, false, 'move');
             }).catch(function () {});
           };
@@ -2571,6 +2588,8 @@
           log('تم الاتصال بنجاح ✅ bot_id =', botUserId, '| room =', (data.room_info && (data.room_info.room_name || data.room_info.display_name)) || roomId);
           notifyStatus();
           refreshPositions(true);
+          pruneStickyToBot(); // تنظيف أي أماكن محفوظة قديمة للاعبين — البوت فقط
+          scheduleBotStickyRestore(); // إعادة البوت لمكانه المحفوظ بعد أي إعادة اتصال
           break;
         case 'ChatEvent':
           Promise.resolve(handleChat(data.user, data.message, !!(data.whisper || data.whisper_target_id))).catch(function (e) { log('خطأ في معالجة رسالة:', e && e.message ? e.message : e); });
