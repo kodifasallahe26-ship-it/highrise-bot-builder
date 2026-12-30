@@ -54,10 +54,30 @@ window.DEFAULT_CONFIG = {
         "words": "خذ، خذوا، ودي، اودي، نقل، انقل، take, move",
         "access": "public",
         "enabled": true
+      },
+      "freeze": {
+        "words": "تثبيت، ثبت، اثبت، فريز، freeze, fix",
+        "access": "vip",
+        "roles": ["owner", "manager", "moderator", "vip"],
+        "enabled": true
+      },
+      "unfreeze": {
+        "words": "فك، فك التثبيت، فك تثبيت، فك السجن، فك سجن، حرر، unfreeze, unfix, release",
+        "access": "vip",
+        "roles": ["owner", "manager", "moderator", "vip"],
+        "enabled": true
+      },
+      "jail": {
+        "words": "سجن، احبس، اسجن، حبس، سجنه، jail, prison",
+        "access": "vip",
+        "roles": ["owner", "manager", "moderator", "vip"],
+        "enabled": true
       }
     },
+    "stickySpots": {},
+    "jailSpot": { "x": 800, "y": 0, "z": 800, "facing": "FrontRight" },
     "stopWords": "توقف، stop، 0، وقف، ايقاف، إيقاف، كفو، خلاص، اوقف، اوقف الرقصة، فقوت، halt، cancel",
-    "welcomeWhisper": true,
+    "welcomeWhisper": false,
     "farewellOnLeave": true,
     "danceListWords": "قائمة الرقصات، قائمه الرقصات، قائمة رقصات، الرقصات، رقصات، dance list، dances",
     "_danceLayoutV3": true,

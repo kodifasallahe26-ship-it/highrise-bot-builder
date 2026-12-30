@@ -62,6 +62,12 @@
     const pending = new Map();     // rid -> {resolve, reject, timer}
     const cooldowns = new Map();   // userId -> timestamp
     const danceLoops = new Map();  // userId -> {timer, emoteId}
+    // ===== التثبيت / السجن / تثبيت مكان العودة بعد الخروج =====
+    const frozenUsers = new Map();   // userId -> {x,y,z,facing,by,byName,at}
+    const jailedUsers = new Map();   // userId -> {x,y,z,facing,back:{x,y,z,facing},by,byName,at}
+    const stickySpots = new Map();   // userId -> {x,y,z,facing,by,byName,at} (يعود لها اللاعب كلما خرج ودخل)
+    const lastFreezePullAt = new Map();
+    const roomHumanIds = new Set();  // اللاعبون الموجودون حالياً في الروم (غير البوت)
 
     let ws = null;
     let botUserId = null;
@@ -73,6 +79,33 @@
     let reconnectTimer = null;
     let stopped = false;
     let retry = 0;
+    let stickySaveTimer = null;
+
+    // استعادة أماكن العودة المحفوظة (تثبيت مكان الرجوع بعد الخروج) من الإعدادات
+    try {
+      const savedSticky = settings.stickySpots;
+      if (savedSticky && typeof savedSticky === 'object') {
+        Object.keys(savedSticky).forEach(function (uid) {
+          const sp = savedSticky[uid];
+          if (!sp || uid === 'owner_panel') return;
+          if (!Number.isFinite(Number(sp.x)) || !Number.isFinite(Number(sp.y)) || !Number.isFinite(Number(sp.z))) return;
+          stickySpots.set(String(uid), {
+            x: validCoord(sp.x), y: validCoord(sp.y), z: validCoord(sp.z), facing: cleanFacing(sp.facing),
+            by: sp.by || '', byName: sp.byName || '', at: Number(sp.at) || Date.now()
+          });
+        });
+      }
+    } catch (e) {}
+    // استعادة/تهيئة إعداد مكان السجن (افتراضياً بعيد جداً عن الروم في الفراغ)
+    function jailSpotCfg() {
+      const js = (settings && settings.jailSpot && typeof settings.jailSpot === 'object') ? settings.jailSpot : {};
+      return {
+        x: validCoord(js.x != null ? js.x : 800),
+        y: validCoord(js.y != null ? js.y : 0),
+        z: validCoord(js.z != null ? js.z : 800),
+        facing: cleanFacing(js.facing || 'FrontRight')
+      };
+    }
 
     function log() {
       const args = Array.prototype.slice.call(arguments);
@@ -372,7 +405,8 @@
       if (perms.indexOf('all') !== -1) return true;
       const map = {
         dance: 'dances', teleport: 'teleports', custom: 'custom', up: 'movement', down: 'movement',
-        fetch: 'fetch', return: 'return', hit: 'hit', take: 'take', admin: 'admin', danceList: 'danceList'
+        fetch: 'fetch', return: 'return', hit: 'hit', take: 'take', admin: 'admin', danceList: 'danceList',
+        freeze: 'freeze', unfreeze: 'freeze', jail: 'jail'
       };
       const need = map[kind];
       return !!need && perms.indexOf(need) !== -1;
@@ -485,6 +519,22 @@
       // (نفس بنية ChatRequest في SDK الرسمي highrise.bot@2.8.1). حذف الحقل يجعل السيرفر يتجاهل الرسالة أحياناً.
       return { _type: 'ChatRequest', message: chunk, whisper_target_id: userId ? String(userId) : null };
     }
+    // ألوان مميزة لكل نوع أمر: نضع رمزاً ملوناً مميزاً في بداية كل رد حتى تتمايز الردود بالألوان
+    // (واجهة Highrise لا تدعم تلوين نص شات البوتات، فالرمز الملوّن هو الوسيلة الوحيدة الثابتة للتمييز اللوني)
+    const REPLY_COLORS = {
+      stop: '🟥', help: '🟦', danceList: '🟪', dance: '🟣', teleport: '🔵', move: '🟩',
+      fetch: '🟢', return: '🟡', hit: '🔴', take: '🟠', freeze: '🧊', unfreeze: '⬜', jail: '⬛',
+      custom: '🟤', admin: '🟨', warn: '🟨', system: '⬜'
+    };
+    function withColor(text, kind) {
+      if (!text) return text;
+      const badge = kind && REPLY_COLORS[kind];
+      if (!badge) return text;
+      const s = String(text);
+      if (s.indexOf(badge) === 0) return s;
+      return badge + ' ' + s;
+    }
+    function colorize(text, kind) { return withColor(text, kind); }
     function sendChat(text, userId) {
       if (!text) return;
       splitMessage(String(text), 245).forEach(function (chunk) {
@@ -625,11 +675,18 @@
     const DEFAULT_RETURN_WORDS = 'ارجاع, ارجع, رجع, رجعه, رجوع, return, back';
     const DEFAULT_HIT_WORDS = 'ضرب, اضرب, صفعة, صفعه, اصفعه, اضربه, slap, hit, punch';
     const DEFAULT_TAKE_WORDS = 'خذ, خذوا, ودي, اودي, نقل, انقل, take, move';
+    const DEFAULT_FREEZE_WORDS = 'تثبيت, ثبت, اثبت, فريز, freeze, fix';
+    const DEFAULT_UNFREEZE_WORDS = 'فك, فك التثبيت, فك تثبيت, فك السجن, فك سجن, حرر, unfreeze, unfix, release';
+    const DEFAULT_JAIL_WORDS = 'سجن, احبس, اسجن, حبس, سجنه, jail, prison';
+    const ACTION_KEYS = ['fetch', 'return', 'hit', 'take', 'freeze', 'unfreeze', 'jail'];
     const ACTION_META = {
-      fetch:  { defaults: DEFAULT_FETCH_WORDS, label: 'جلب لاعب', actor: '', victim: '' },
-      return: { defaults: DEFAULT_RETURN_WORDS, label: 'إرجاع اللاعب', actor: '', victim: '' },
-      hit:    { defaults: DEFAULT_HIT_WORDS, label: 'ضرب', actor: 'emote-slap', victim: 'emote-deathdrop' },
-      take:   { defaults: DEFAULT_TAKE_WORDS, label: 'نقل لاعب إلى لاعب', actor: '', victim: '' }
+      fetch:    { defaults: DEFAULT_FETCH_WORDS, label: 'جلب لاعب', actor: '', victim: '' },
+      return:   { defaults: DEFAULT_RETURN_WORDS, label: 'إرجاع اللاعب', actor: '', victim: '' },
+      hit:      { defaults: DEFAULT_HIT_WORDS, label: 'ضرب', actor: 'emote-slap', victim: 'emote-deathdrop' },
+      take:     { defaults: DEFAULT_TAKE_WORDS, label: 'نقل لاعب إلى لاعب', actor: '', victim: '' },
+      freeze:   { defaults: DEFAULT_FREEZE_WORDS, label: 'تثبيت لاعب', actor: '', victim: '' },
+      unfreeze: { defaults: DEFAULT_UNFREEZE_WORDS, label: 'فك التثبيت/السجن', actor: '', victim: '' },
+      jail:     { defaults: DEFAULT_JAIL_WORDS, label: 'سجن لاعب', actor: '', victim: '' }
     };
 
     function getAction(key) {
@@ -674,7 +731,7 @@
       const allV = arabicVariants(clean);
       const order = [0, 4, 6, 3, 2, 5, 1];
       const entries = [];
-      ['fetch', 'return', 'hit', 'take'].forEach(function (k) {
+      ACTION_KEYS.forEach(function (k) {
         const ac = getAction(k);
         if (!ac.enabled) return;
         aliasSet(ac.words).forEach(function (a) { entries.push({ key: k, alias: a, alNo: canonStr(a), ac: ac }); });
@@ -954,7 +1011,7 @@
       lines.push('💃 الرقص: اكتب الرقم أو اسم الرقصة مباشرة، واكتب «قائمة الرقصات» لعرض جميع الرقصات بأرقامها');
       if (pubDests.length) lines.push('📍 الأماكن: ' + pubDests.map(function (d) { return wordList(d.words)[0] || d.name; }).join(' · '));
       const actionBits = [];
-      const actionPairs = [['fetch', '<الاسم>'], ['return', '[الاسم]'], ['hit', '<الاسم>'], ['take', '<اسم> إلى <اسم>']];
+      const actionPairs = [['fetch', '<الاسم>'], ['return', '[الاسم]'], ['hit', '<الاسم>'], ['take', '<اسم> إلى <اسم>'], ['freeze', '<الاسم>'], ['unfreeze', '<الاسم>'], ['jail', '<الاسم>']];
       actionPairs.forEach(function (pair) {
         const ac = getAction(pair[0]);
         if (!ac.enabled) return;
@@ -967,7 +1024,7 @@
       if (canUseAdminCommands(user)) {
         lines.push('🛠 إدارة: اضف مميز <اسم> · ازل مميز <اسم> · قائمة مميزين · اضف انتقال <اسم> هنا (ويحدّد الرتب) · اضف مشرف <اسم> · اضف اداري <اسم>');
       }
-      if (role === 'owner') lines.push('👑 مالك: عرض الرتب · اضف اداري <اسم> · صلاحيات اداري <كل|رقص انتقال جلب ارجاع ضرب خذ اوامر> · اضف انتقال <اسم> هنا رتبة: مشرف + vip');
+      if (role === 'owner') lines.push('👑 مالك: عرض الرتب · اضف اداري <اسم> · صلاحيات اداري <كل|رقص انتقال جلب ارجاع ضرب خذ تثبيت سجن اوامر> · اضف انتقال <اسم> هنا رتبة: مشرف + vip');
       return lines.join('\n');
     }
 
@@ -993,13 +1050,15 @@
       return isCommandAllowed(user, cmd || {});
     }
 
-    function reply(text, user, sensitive) {
+    function reply(text, user, sensitive, kind) {
       if (!text) return;
+      const colored = withColor(String(text), kind || 'warn');
       if (replyCapture) { try { replyCapture.push(String(text)); } catch (e) {} }
       if (settings.replyMode === 'off') return;
       const mode = settings.replyMode || 'smart';
-      const asWhisper = !user || !user._panel ? (mode === 'smart' ? !!sensitive : mode === 'whisper') : false;
-      sendChat(String(text), asWhisper && user ? user.id : null);
+      // كل ردود البوت تُلحق بها شارة لونية حسب نوع الأمر وتُرسل في شات الروم ليراها الجميع
+      const asWhisper = !kind && (!user || !user._panel) ? (mode === 'smart' ? !!sensitive : mode === 'whisper') : false;
+      sendChat(colored, asWhisper && user ? user.id : null);
     }
 
     function computeUpDown(current, isUp) {
@@ -1028,7 +1087,9 @@
     // رقصات Highrise تُرسل كطلب EmoteRequest لكل جولة. نعيد الإرسال قبل نهاية الحركة بقليل
     // (مثل إعادة التشغيل الاستباقية) حتى لا تظهر فجوة توقف بين الجولات، ونعيد المحاولة دائماً
     // عند أي خطأ/انقطاع بدل أن تموت الحلقة.
-    const DANCE_LEAD_MS = 250;
+    const DANCE_LEAD_MIN_MS = 500;   // أدنى هامش تجديد استباقي: لا يبدأ التكرار التالي قبل انتهاء الحركة الحالية إطلاقاً
+    const DANCE_LEAD_MAX_MS = 1800;  // أقصى هامش للرقصات الطويلة القريبة من 22 ثانية (~8%)
+    const DANCE_LEAD_RATIO = 0.085;
     const DANCE_MIN_INTERVAL_MS = 500;
     const DANCE_RESET_EMOTE = 'idle';
     let lastLoopStatusAt = 0;
@@ -1091,12 +1152,21 @@
       return 3200;
     }
 
-    // الفاصل بين كل إرسال والذي يليه: المدة الكاملة للحركة ناقص هامش بسيط حتى تُستأنف الرقصة
+    // الهامش الاستباقي يتناسب مع مدة الحركة: قصير للرقصات القصيرة وكبير للطويلة (15-22 ثانية)
+    // حتى لا يُقطع أي جزء من الرقصة وتظل الحركة مستمرة بلا أي توقف بين الجولات.
+    function danceLeadMs(durationMs) {
+      const customLead = Number(settings.danceLeadMs);
+      if (Number.isFinite(customLead) && customLead >= 0) return Math.round(customLead);
+      return Math.min(DANCE_LEAD_MAX_MS, Math.max(DANCE_LEAD_MIN_MS, Math.round(durationMs * DANCE_LEAD_RATIO)));
+    }
+
+    // الفاصل بين كل إرسال والذي يليه: المدة الكاملة للحركة ناقص الهامش المناسب حتى تُستأنف الرقصة
     // قبل أن تنتهي فعلياً (بلا لحظة توقف). إن حدّد المالك settings.danceRepeatMs (>=1000ms) يُحترم كما هو.
     function danceIntervalMs(emoteId) {
       const custom = Number(settings.danceRepeatMs);
       if (Number.isFinite(custom) && custom >= 1000) return Math.round(custom);
-      return Math.max(DANCE_MIN_INTERVAL_MS, emoteDurationMs(emoteId) - DANCE_LEAD_MS);
+      const dur = emoteDurationMs(emoteId);
+      return Math.max(DANCE_MIN_INTERVAL_MS, dur - danceLeadMs(dur));
     }
 
     // يتبع سلسلة الاستبدال (orig -> free1 -> free2 ...) مع حماية من الدوران اللانهائي
@@ -1237,12 +1307,19 @@
       });
     }
     // انتقال فوري مباشر: حزمة TeleportRequest واحدة فقط إلى نفس الإحداثيات المحفوظة بلا أي حركة تدريجية
-    function directTeleport(userId, dest) {
+    function directTeleport(userId, dest, opts) {
       if (!userId || !dest) return null;
-      const d = { x: validCoord(dest.x), y: validCoord(dest.y), z: validCoord(dest.z), facing: cleanFacing(dest.facing) };
+      const cur = positions.get(userId) || null;
+      const o = opts || {};
+      const facing = dest.facing ? cleanFacing(dest.facing) : cleanFacing(cur && cur.facing);
+      const d = { x: validCoord(dest.x), y: validCoord(dest.y), z: validCoord(dest.z), facing: facing };
       stopDanceForUser(userId, { reset: false }); // الانتقال نفسه يلغي الحركة الجارية — لا حاجة لإيموت idle هنا
       teleport(userId, d);
       positions.set(userId, d);
+      // أمر انتقال للاعب آخر: أي شخص منقول لأي مكان يتجه تلقائياً إلى نفس اتجاه اللاعب الذي أمر بالانتقال
+      if (o.sourceFacing && o.sourceId && String(o.sourceId) !== String(userId)) {
+        pickFacingForUser(userId, o.sourceFacing, o.sourceId);
+      }
       return d;
     }
 
@@ -1270,7 +1347,15 @@
           if (!u || !u.id) return;
           userNames.set(u.id, u.username || '');
           if (p && typeof p.x === 'number' && Number.isFinite(p.x) && typeof p.y === 'number' && typeof p.z === 'number') {
-            positions.set(u.id, { x: validCoord(p.x), y: validCoord(p.y), z: validCoord(p.z), facing: cleanFacing(p.facing) });
+            const rp = { x: validCoord(p.x), y: validCoord(p.y), z: validCoord(p.z), facing: cleanFacing(p.facing) };
+            const anchor = restrictionAnchor(u.id);
+            if (anchor) {
+              const far = Math.abs(rp.x - anchor.pos.x) > 0.6 || Math.abs(rp.z - anchor.pos.z) > 0.6 || Math.abs(rp.y - anchor.pos.y) > 0.6;
+              if (far) enforceRestriction(u.id);
+              positions.set(u.id, { x: anchor.pos.x, y: anchor.pos.y, z: anchor.pos.z, facing: anchor.pos.facing });
+            } else {
+              positions.set(u.id, rp);
+            }
             updated++;
           }
         });
@@ -1294,6 +1379,27 @@
       });
     }
 
+    // ===== فرض قيود التثبيت/السجن على أي محاولة حركة =====
+    function restrictionAnchor(uid) {
+      const j = jailedUsers.get(uid);
+      if (j) return { type: 'jail', pos: j };
+      const f = frozenUsers.get(uid);
+      if (f) return { type: 'freeze', pos: f };
+      return null;
+    }
+    function enforceRestriction(uid) {
+      const a = restrictionAnchor(uid);
+      if (!a) return false;
+      const now = Date.now();
+      const last = lastFreezePullAt.get(uid) || 0;
+      if (now - last < 350) return true; // منع إغراق السيرفر بطلبات متكررة
+      lastFreezePullAt.set(uid, now);
+      stopDanceLoop(uid);
+      const p = { x: validCoord(a.pos.x), y: validCoord(a.pos.y), z: validCoord(a.pos.z), facing: cleanFacing(a.pos.facing) };
+      positions.set(uid, p);
+      teleport(uid, p);
+      return true;
+    }
     function rememberPosition(data) {
       if (!data || !data.user || !data.user.id) return;
       if (data.user.username) userNames.set(data.user.id, data.user.username);
@@ -1301,7 +1407,15 @@
       const p = data.position;
       if (typeof p.x !== 'number' || typeof p.y !== 'number' || typeof p.z !== 'number') return;
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) return;
-      positions.set(data.user.id, { x: validCoord(p.x), y: validCoord(p.y), z: validCoord(p.z), facing: cleanFacing(p.facing) });
+      const uid = data.user.id;
+      const anchor = restrictionAnchor(uid);
+      if (anchor) {
+        const far = Math.abs(p.x - anchor.pos.x) > 0.6 || Math.abs(p.z - anchor.pos.z) > 0.6 || Math.abs(p.y - anchor.pos.y) > 0.6;
+        if (far) enforceRestriction(uid);
+        positions.set(uid, { x: validCoord(anchor.pos.x), y: validCoord(anchor.pos.y), z: validCoord(anchor.pos.z), facing: cleanFacing(anchor.pos.facing) });
+        return;
+      }
+      positions.set(uid, { x: validCoord(p.x), y: validCoord(p.y), z: validCoord(p.z), facing: cleanFacing(p.facing) });
     }
 
     async function ensurePosition(userId) {
@@ -1390,6 +1504,123 @@
       return { x: Math.max(0, validCoord(basePos.x + dx)), y: validCoord(basePos.y), z: Math.max(0, validCoord(basePos.z + dz)), facing: f };
     }
 
+    // ===== الاتجاه: أي شخص يُنقل بأمر انتقال يتجه إلى نفس اتجاه اللاعب الذي أمر بالانتقال =====
+    function desiredFacingFrom(sourceFacing) {
+      const f = cleanFacing(sourceFacing);
+      if (f === 'FrontRight') return 'BackLeft';
+      if (f === 'FrontLeft') return 'BackRight';
+      if (f === 'BackRight') return 'FrontLeft';
+      if (f === 'BackLeft') return 'FrontRight';
+      return 'FrontRight';
+    }
+    // يرسل TeleportRequest لضبط الاتجاه فقط (نفس الإحداثيات) — لا يغيّر المكان
+    function pickFacingForUser(userId, sourceFacing, sourceId) {
+      const uid = String(userId || '');
+      if (!uid) return;
+      // لا نحرّك اللاعبين المثبتين أو المسجونين
+      if (frozenUsers.has(uid) || jailedUsers.has(uid)) return;
+      const desired = desiredFacingFrom(sourceFacing);
+      const attempt = function (dir, force) {
+        if (frozenUsers.has(uid) || jailedUsers.has(uid)) return;
+        const cur = positions.get(uid);
+        if (!cur) return;
+        if (!force && cur.facing === dir) return;
+        const dest = { x: validCoord(cur.x), y: validCoord(cur.y), z: validCoord(cur.z), facing: dir };
+        positions.set(uid, dest);
+        teleport(uid, dest);
+      };
+      if (sourceId != null) {
+        setTimeout(function () { attempt(desired, false); }, 0);
+        setTimeout(function () { attempt(desired, true); }, 380);
+      } else {
+        // نحاول الاتجاه المعاكس المتوقع ثم الخلفي ثم المعاكس مرة أخرى (يستقر على أول اتجاه يقبله السيرفر)
+        setTimeout(function () { attempt('BackLeft', false); }, 40);
+        setTimeout(function () { attempt('FrontRight', true); }, 420);
+        setTimeout(function () { attempt('BackLeft', true); }, 900);
+      }
+    }
+
+    // ===== التثبيت / السجن (يمنعان اللاعب من الحركة تماماً) =====
+    function realTargetUser(user) {
+      // أوامر من اللوحة: الهدف الحقيقي هو البوت نفسه (المعرّف owner_panel/اللوحة ليس لاعباً حقيقياً)
+      if (!user) return null;
+      if (user._panel || user.id === 'owner_panel') return botUserId ? { id: botUserId, username: userNames.get(botUserId) || botCfg.name || 'Bot' } : null;
+      return { id: user.id, username: user.username || userNames.get(user.id) || '' };
+    }
+    function stopLoopOnly(userId) {
+      const key = String(userId);
+      stopDanceLoop(key);
+      const q = pendingActionTimers.get(key);
+      if (q) { q.forEach(function (t) { clearTimeout(t); }); pendingActionTimers.delete(key); }
+    }
+    function freezeUserRid(targetId, targetName, byUser, anchorPos) {
+      const uid = String(targetId);
+      const cur = anchorPos || positions.get(uid) || null;
+      const pos = cur ? { x: validCoord(cur.x), y: validCoord(cur.y), z: validCoord(cur.z), facing: cleanFacing(cur.facing) } : { x: 0, y: 0, z: 0, facing: 'FrontRight' };
+      frozenUsers.set(uid, { x: pos.x, y: pos.y, z: pos.z, facing: pos.facing, by: byUser && byUser.id || '', byName: byUser && byUser.username || '', at: Date.now() });
+      jailedUsers.delete(uid);
+      stopLoopOnly(uid);
+      try { resetEmoteNow(uid); } catch (e) {}
+      // نثبّت اللاعب في مكانه بنقل فوري + تثبيت إضافي لو غيّر السيرفر وضعيته
+      teleport(uid, { x: pos.x, y: pos.y, z: pos.z, facing: pos.facing });
+      positions.set(uid, pos);
+      setTimeout(function () {
+        const fz = frozenUsers.get(uid);
+        if (!fz) return;
+        teleport(uid, { x: fz.x, y: fz.y, z: fz.z, facing: fz.facing });
+      }, 140);
+      return pos;
+    }
+    function unfreezeUser(targetId) {
+      const uid = String(targetId);
+      const wasFrozen = frozenUsers.get(uid) || null;
+      const wasJailed = jailedUsers.get(uid) || null;
+      frozenUsers.delete(uid);
+      jailedUsers.delete(uid);
+      return { uid: uid, wasFrozen: wasFrozen, wasJailed: wasJailed, wasAny: !!(wasFrozen || wasJailed) };
+    }
+    function jailUserRid(targetId, targetName, byUser) {
+      const uid = String(targetId);
+      const cur = positions.get(uid) || null;
+      const back = cur ? { x: validCoord(cur.x), y: validCoord(cur.y), z: validCoord(cur.z), facing: cleanFacing(cur.facing) } : { x: 0, y: 0, z: 0, facing: 'FrontRight' };
+      const spot = jailSpotCfg();
+      jailedUsers.set(uid, { x: spot.x, y: spot.y, z: spot.z, facing: spot.facing, back: back, by: byUser && byUser.id || '', byName: byUser && byUser.username || '', at: Date.now() });
+      frozenUsers.delete(uid);
+      if (cur) savedSpots.set(uid, { x: back.x, y: back.y, z: back.z, facing: back.facing, by: byUser && byUser.id || '', byName: byUser && byUser.username || '', targetName: targetName || '', at: Date.now() });
+      stopLoopOnly(uid);
+      try { resetEmoteNow(uid); } catch (e) {}
+      teleport(uid, spot);
+      positions.set(uid, { x: spot.x, y: spot.y, z: spot.z, facing: spot.facing });
+      setStickySpot(uid, spot, byUser);
+      setTimeout(function () {
+        const j = jailedUsers.get(uid);
+        if (j) teleport(uid, { x: j.x, y: j.y, z: j.z, facing: j.facing });
+      }, 140);
+      return spot;
+    }
+    function persistStickySpotsSoon() {
+      if (stickySaveTimer) return;
+      stickySaveTimer = setTimeout(function () {
+        stickySaveTimer = null;
+        try {
+          const out = {};
+          stickySpots.forEach(function (sp, uid) { out[uid] = { x: sp.x, y: sp.y, z: sp.z, facing: sp.facing, by: sp.by || '', byName: sp.byName || '', at: sp.at || Date.now() }; });
+          settings.stickySpots = out;
+          persistConfig();
+        } catch (e) {}
+      }, 600);
+    }
+    function setStickySpot(userId, pos, byUser) {
+      if (!userId || !pos) return;
+      const uid = String(userId);
+      stickySpots.set(uid, { x: validCoord(pos.x), y: validCoord(pos.y), z: validCoord(pos.z), facing: cleanFacing(pos.facing), by: byUser && byUser.id || '', byName: byUser && byUser.username || '', at: Date.now() });
+      persistStickySpotsSoon();
+    }
+    function clearStickySpot(userId) {
+      if (!userId) return;
+      if (stickySpots.delete(String(userId))) persistStickySpotsSoon();
+    }
+
     async function executeFetch(caller, arg, rawText, cmdObj) {
       const picked = await resolveTargetFromCmd(caller, cmdObj, arg);
       const argClean = picked.argUsed || cleanUsernameQuery(arg);
@@ -1407,7 +1638,11 @@
         return;
       }
       if (target.id === caller.id) {
-        reply('أنت هنا أصلاً 😄 اكتب اسم شخص آخر لأجلبه إليك.', caller, false);
+        reply('أنت هنا أصلاً 😄 اكتب اسم شخص آخر لأجلبه إليك.', caller, false, 'fetch');
+        return;
+      }
+      if (restrictionAnchor(target.id)) {
+        reply('🧊 ' + target.username + ' مثبّت/مسجون حالياً ولا يمكن نقله — افكّه أولاً بالأمر «فك ' + target.username + '».', caller, false, 'fetch');
         return;
       }
       const callerPos = await ensurePosition(caller.id);
@@ -1428,13 +1663,16 @@
       }
 
       stopDanceLoop(target.id);
-      // «جلب» = إحضار اللاعب إلى نفس إحداثياتك بالضبط (نفس x/y/z والاتجاه) — ليس أمامك أو بجانبك
+      // «جلب» = إحضار اللاعب إلى نفس إحداثياتك بالضبط (نفس x/y/z) + اتجاه يتجه نحو/بنفس اتجاهك
       const dest = { x: callerPos.x, y: callerPos.y, z: callerPos.z, facing: cleanFacing(callerPos.facing) };
+      // أي شخص يُنقل بأمر انتقال يتجه تلقائياً إلى اتجاه من أمر بالانتقال
+      pickFacingForUser(target.id, callerPos.facing, caller.id);
       teleport(target.id, dest);
       positions.set(target.id, dest);
+      setStickySpot(target.id, dest, caller); // المكان الذي وُضع فيه = مكان عودته التلقائية كلما خرج ودخل
       log('📥 جلب ' + (target.username || target.id) + ' إلى نفس مكان ' + caller.username + ' بالضبط (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
-      sendChat('📥 جلبت ' + target.username + ' عندك بالضبط ✅', caller.id);
-      sendChat('📥 ' + caller.username + ' أحضرك إلى مكانه بالضبط — اكتب «ارجاع» للعودة إلى مكانك السابق', target.id);
+      sendChat(withColor('📥 جلبت ' + target.username + ' عندك بالضبط ✅', 'fetch'), caller.id);
+      sendChat(withColor('📥 ' + caller.username + ' أحضرك إلى مكانه بالضبط — اكتب «ارجاع» للعودة إلى مكانك السابق', 'fetch'), target.id);
       emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'fetch', name: target.username, ok: true });
     }
 
@@ -1467,13 +1705,18 @@
         emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'return', name: targetName || argClean || '', ok: false });
         return;
       }
+      if (restrictionAnchor(targetId)) {
+        reply('🧊 اللاعب ' + (targetName || '') + ' مثبّت/مسجون حالياً ولا يمكن إرجاعه — افكّه أولاً بالأمر «فك ' + (targetName || 'الاسم') + '».', caller, false, 'return');
+        return;
+      }
       const dest = { x: entry.x, y: entry.y, z: entry.z, facing: cleanFacing(entry.facing) };
       stopDanceLoop(targetId);
       teleport(targetId, dest);
       positions.set(targetId, dest);
       savedSpots.delete(targetId);
+      setStickySpot(targetId, dest, caller);
       log('↩️ إرجاع ' + targetName + ' إلى موقعه السابق (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
-      sendChat('↩️ رجّعت ' + (targetName || 'اللاعب') + ' إلى مكانه السابق ✅', caller.id);
+      sendChat(withColor('↩️ رجّعت ' + (targetName || 'اللاعب') + ' إلى مكانه السابق ✅', 'return'), caller.id);
       emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'return', name: targetName, ok: true });
     }
 
@@ -1481,14 +1724,14 @@
       const picked = await resolveTargetFromCmd(caller, cmdObj, arg);
       const argClean = picked.argUsed || cleanUsernameQuery(arg);
       if (!argClean) {
-        reply('اكتب اسم الشخص الذي تريد ضربه مثل: ضرب AmjedKd 👊', caller, false);
+        reply('اكتب اسم الشخص الذي تريد ضربه مثل: ضرب AmjedKd 👊', caller, false, 'hit');
         emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'hit', name: '', ok: false });
         return;
       }
       const target = picked.target;
       if (!target) {
         if (/\s/.test(argClean)) return;
-        reply('❌ لم أجد اللاعب «' + argClean.slice(0, 40) + '» في الروم لأضربه. تأكد من الاسم.', caller, false);
+        reply('❌ لم أجد اللاعب «' + argClean.slice(0, 40) + '» في الروم لأضربه. تأكد من الاسم.', caller, false, 'hit');
         emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'hit', name: argClean, ok: false });
         return;
       }
@@ -1503,7 +1746,7 @@
       playEmote(actorEmote, caller.id);
       playEmote(victimEmote, target.id);
       log('👊 ضرب: ' + caller.username + ' ضرب ' + target.username);
-      sendChat('💥 ' + caller.username + ' ضرب ' + target.username + ' 👊', caller.id);
+      sendChat(withColor('💥 ' + caller.username + ' ضرب ' + target.username + ' 👊', 'hit'), caller.id);
       emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'hit', name: target.username, ok: true });
     }
 
@@ -1573,7 +1816,11 @@
         return;
       }
       if (fromUser.id === toUser.id) {
-        reply('😄 الشخصان نفسهما — اختر شخصين مختلفين.', caller, false);
+        reply('😄 الشخصان نفسهما — اختر شخصين مختلفين.', caller, false, 'take');
+        return;
+      }
+      if (restrictionAnchor(fromUser.id)) {
+        reply('🧊 ' + fromUser.username + ' مثبّت/مسجون حالياً ولا يمكن نقله — افكّه أولاً بالأمر «فك ' + fromUser.username + '».', caller, false, 'take');
         return;
       }
       // نجلب موقع الشخص الثاني (الوجهة) طازجاً ثم ننقل الأول إليه بالضبط
@@ -1591,12 +1838,133 @@
       lastFetchByCaller.set(caller.id, fromUser.id);
       stopDanceLoop(fromUser.id);
       const dest = { x: validCoord(destPos.x), y: validCoord(destPos.y), z: validCoord(destPos.z), facing: cleanFacing(destPos.facing) };
+      // ينقل بأمر انتقال → يتجه إلى نفس اتجاه اللاعب الذي أمر بالانتقال (caller)
+      const callerPosForFacing = await ensurePosition(caller.id);
+      pickFacingForUser(fromUser.id, (callerPosForFacing && callerPosForFacing.facing) || destPos.facing, caller.id);
       teleport(fromUser.id, dest);
       positions.set(fromUser.id, dest);
+      setStickySpot(fromUser.id, dest, caller); // يعود لهذا المكان تلقائياً كلما خرج ودخل
       log('🚚 خذ: ' + caller.username + ' نقل ' + fromUser.username + ' إلى ' + toUser.username + ' (' + dest.x + ',' + dest.y + ',' + dest.z + ')');
-      sendChat('🚚 تم نقل ' + fromUser.username + ' إلى ' + toUser.username + ' ✅', caller.id);
-      sendChat('🚚 ' + caller.username + ' نقلك إلى مكان ' + toUser.username + ' — اكتب «ارجاع» للعودة إلى مكانك السابق', fromUser.id);
+      sendChat(withColor('🚚 تم نقل ' + fromUser.username + ' إلى ' + toUser.username + ' ✅', 'take'), caller.id);
+      sendChat(withColor('🚚 ' + caller.username + ' نقلك إلى مكان ' + toUser.username + ' — اكتب «ارجاع» للعودة إلى مكانك السابق', 'take'), fromUser.id);
       emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'take', name: fromUser.username + ' → ' + toUser.username, ok: true });
+    }
+
+    // «تثبيت <اسم>» — يجمّد اللاعب في مكانه الحالي تماماً: لا يستطيع الحركة ولا الرقص حتى يُكتب «فك <اسم>»
+    async function executeFreeze(caller, arg, rawText, ac, cmdObj) {
+      const picked = await resolveTargetFromCmd(caller, cmdObj, arg);
+      const argClean = picked.argUsed || cleanUsernameQuery(arg);
+      if (!argClean) {
+        reply('اكتب: تثبيت <اسم الشخص> — مثال: تثبيت AmjedKd', caller, false, 'freeze');
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'freeze', name: '', ok: false });
+        return;
+      }
+      const target = picked.target;
+      if (!target) {
+        if (/\s/.test(argClean)) return;
+        reply('❌ لم أجد اللاعب «' + argClean.slice(0, 40) + '» في الروم لتثبيته.', caller, false, 'freeze');
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'freeze', name: argClean, ok: false });
+        return;
+      }
+      if (botUserId && target.id === botUserId) {
+        reply('لا يمكن تثبيت البوت نفسه 🙂', caller, false, 'freeze');
+        return;
+      }
+      const pos = await ensurePosition(target.id) || target.position || { x: 0, y: 0, z: 0, facing: 'FrontRight' };
+      freezeUserRid(target.id, target.username, caller, pos);
+      log('🧊 تثبيت ' + (target.username || target.id) + ' عند (' + pos.x + ',' + pos.y + ',' + pos.z + ') بواسطة ' + caller.username);
+      reply('🧊 تم تثبيت ' + target.username + ' في مكانه — لا يستطيع الحركة حتى يُكتب «فك ' + target.username + '»', caller, false, 'freeze');
+      sendChat(withColor('🧊 ' + target.username + ' تم تثبيتك في مكانك بواسطة ' + caller.username + ' — انتظر حتى يتم فكّك', 'freeze'), target.id);
+      emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'freeze', name: target.username, ok: true });
+    }
+
+    // «فك <اسم>» — يفك التثبيت (أو السجن) ويعيد اللاعب لقادر على الحركة
+    async function executeUnfreeze(caller, arg, rawText, ac, cmdObj) {
+      const picked = await resolveTargetFromCmd(caller, cmdObj, arg);
+      const argClean = picked.argUsed || cleanUsernameQuery(arg);
+      let target = picked.target;
+      // بدون اسم: يفكّ التثبيت عن المتصل نفسه إن كان مثبّتاً
+      if (!argClean && !target && !caller._panel) {
+        const self = unfreezeUser(caller.id);
+        if (self.wasAny) {
+          reply('🔓 تم فكّ التثبيت عنك — أصبحت قادراً على الحركة ✅', caller, false, 'unfreeze');
+          log('🔓 فك عن ' + (caller.username || caller.id));
+          emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'unfreeze', name: caller.username, ok: true });
+        } else {
+          reply('اكتب: فك <اسم الشخص> — مثال: فك AmjedKd', caller, false, 'unfreeze');
+          emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'unfreeze', name: '', ok: false });
+        }
+        return;
+      }
+      if (!target && argClean) {
+        // اللاعب قد يكون غير موجود في الروم لكنه مثبّت/مسجون باسم معروف — نبحث بالاسم في الخرائط
+        const q = normalize(argClean);
+        let foundId = null;
+        const checkMap = function (map) {
+          map.forEach(function (rec, uid) {
+            if (foundId) return;
+            const uname = userNames.get(uid) || (rec && rec.byName) || '';
+            if (uname && normalize(uname) === q) foundId = uid;
+          });
+        };
+        checkMap(frozenUsers); checkMap(jailedUsers);
+        if (foundId) target = { id: foundId, username: userNames.get(foundId) || argClean };
+      }
+      if (!target) {
+        if (/\s/.test(argClean)) return;
+        reply('❌ لم أجد اللاعب «' + argClean.slice(0, 40) + '» في الروم لفكّ تثبيته.', caller, false, 'unfreeze');
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'unfreeze', name: argClean, ok: false });
+        return;
+      }
+      const res = unfreezeUser(target.id);
+      if (!res.wasAny) {
+        reply('ℹ️ اللاعب ' + target.username + ' غير مثبّت ولا مسجون أصلاً.', caller, false, 'unfreeze');
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'unfreeze', name: target.username, ok: false });
+        return;
+      }
+      if (res.wasJailed) {
+        const back = res.wasJailed.back || null;
+        if (back) {
+          teleport(target.id, back);
+          positions.set(target.id, { x: validCoord(back.x), y: validCoord(back.y), z: validCoord(back.z), facing: cleanFacing(back.facing) });
+          setStickySpot(target.id, back, caller);
+        }
+      }
+      // إن كان مكان الرجوع المحفوظ (sticky) هو نفس مكان التثبيت نبقيه، وإلا نحدّثه ليشمل مكانه الآن
+      log('🔓 فكّ ' + (res.wasJailed ? 'سجن ' : 'تثبيت ') + (target.username || target.id) + ' بواسطة ' + caller.username);
+      reply('🔓 تم فكّ ' + (res.wasJailed ? 'سجن ' : 'تثبيت ') + target.username + ' — أصبح قادراً على الحركة ✅', caller, false, 'unfreeze');
+      sendChat(withColor('🔓 تم فكّ ' + (res.wasJailed ? 'سجنك' : 'تثبيتك') + ' بواسطة ' + caller.username + ' — يمكنك الحركة الآن ✅', 'unfreeze'), target.id);
+      emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'unfreeze', name: target.username, ok: true });
+    }
+
+    // «سجن <اسم>» — ينقل اللاعب إلى نقطة السجن المعزولة ويمنعه من الحركة حتى «فك <اسم>» (يعود لمكانه عند الفك)
+    async function executeJail(caller, arg, rawText, ac, cmdObj) {
+      const picked = await resolveTargetFromCmd(caller, cmdObj, arg);
+      const argClean = picked.argUsed || cleanUsernameQuery(arg);
+      if (!argClean) {
+        reply('اكتب: سجن <اسم الشخص> — مثال: سجن AmjedKd', caller, false, 'jail');
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'jail', name: '', ok: false });
+        return;
+      }
+      const target = picked.target;
+      if (!target) {
+        if (/\s/.test(argClean)) return;
+        reply('❌ لم أجد اللاعب «' + argClean.slice(0, 40) + '» في الروم لسجنه.', caller, false, 'jail');
+        emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'jail', name: argClean, ok: false });
+        return;
+      }
+      if (botUserId && target.id === botUserId) {
+        reply('لا يمكن سجن البوت نفسه 🙂', caller, false, 'jail');
+        return;
+      }
+      const cur = positions.get(target.id) || target.position || null;
+      if (cur) await refreshPositions(false);
+      const pos = positions.get(target.id) || cur || { x: 0, y: 0, z: 0, facing: 'FrontRight' };
+      const spot = jailUserRid(target.id, target.username, caller);
+      log('⛓️ سجن ' + (target.username || target.id) + ' في (' + spot.x + ',' + spot.y + ',' + spot.z + ') بواسطة ' + caller.username);
+      reply('⛓️ تم سجن ' + target.username + ' — لا يستطيع الحركة حتى يُكتب «فك ' + target.username + '»', caller, false, 'jail');
+      sendChat(withColor('⛓️ ' + target.username + ' تم سجنك بواسطة ' + caller.username + ' — انتظر حتى يتم فكّ سجنك', 'jail'), target.id);
+      emitCommand({ user: caller.username, userId: caller.id, text: rawText, kind: 'jail', name: target.username, ok: true });
     }
 
     function buildCommands() {
@@ -1757,9 +2125,11 @@
         'ارجاع': 'return', 'الارجاع': 'return', 'return': 'return',
         'ضرب': 'hit', 'الضرب': 'hit', 'hit': 'hit', 'slap': 'hit',
         'خذ': 'take', 'اخذ': 'take', 'نقل': 'take', 'النقل': 'take', 'take': 'take',
+        'تثبيت': 'freeze', 'التثبيت': 'freeze', 'فك': 'freeze', 'فريز': 'freeze', 'freeze': 'freeze',
+        'سجن': 'jail', 'السجن': 'jail', 'حبس': 'jail', 'jail': 'jail',
         'اوامر': 'admin', 'الاوامر': 'admin', 'ادارة': 'admin', 'الادارة': 'admin', 'ادمن': 'admin', 'مشرف': 'admin', 'مشرفين': 'admin', 'vip': 'admin', 'admin': 'admin', 'list': 'danceList', 'قائمة': 'danceList'
       };
-      const PERM_LABELS = { dances: '🩰 الرقصات', teleports: '📍 الانتقالات', fetch: '📥 الجلب', 'return': '↩️ الإرجاع', hit: '👊 الضرب', take: '🚚 النقل (خذ)', admin: '🛠 إدارة الأوامر (VIP/مشرفين/انتقالات)', danceList: '📋 قائمة الرقصات' };
+      const PERM_LABELS = { dances: '🩰 الرقصات', teleports: '📍 الانتقالات', fetch: '📥 الجلب', 'return': '↩️ الإرجاع', hit: '👊 الضرب', take: '🚚 النقل (خذ)', freeze: '🧊 التثبيت والفك', jail: '⛓️ السجن', admin: '🛠 إدارة الأوامر (VIP/مشرفين/انتقالات)', danceList: '📋 قائمة الرقصات' };
       const parsePerms = function (txt) {
         const t = normalize(txt);
         if (!t) return null;
@@ -1928,15 +2298,15 @@
     function sendGreeting(kind, user, opts) {
       if (!user || !user.id) return null;
       if (kind === 'welcome' && user.id === botUserId) return null;
-      const o = opts || {};
       const msg = greetingFor(kind, user);
       if (!msg) return null;
-      const whisper = !!o.whisper;
-      const chunks = splitMessage(msg, 245);
+      // الترحيب والوداع يُرسلان دائماً في شات الروم العام (إلغاء الهمس القديم الذي كان يخفي الترحيب عن الجميع)
+      const badge = kind === 'farewell' ? '🟨' : '🟩';
+      const publicMsg = msg.indexOf(badge) === 0 ? msg : (badge + ' ' + msg);
+      const chunks = splitMessage(publicMsg, 245);
       chunks.forEach(function (chunk, i) {
-        const target = whisper ? user.id : null;
-        if (i === 0) sendChat(chunk, target);
-        else setTimeout(function () { sendChat(chunk, target); }, i * 400);
+        if (i === 0) sendChat(chunk, null);
+        else setTimeout(function () { sendChat(chunk, null); }, i * 400);
       });
       return msg;
     }
@@ -1949,8 +2319,34 @@
       if (recentJoins.get(uid) && now - recentJoins.get(uid) < 4000) return; // منع تكرار الترحيب لو تكرر الحدث
       recentJoins.set(uid, now);
       if (recentJoins.size > 300) { const k = recentJoins.keys().next().value; recentJoins.delete(k); }
+      // ترتيب أولويات العودة عند الدخول: المسجون → المثبّت → المكان المحفوظ (آخر مكان نُقل إليه)
+      const applyOnJoin = function () {
+        if (jailedUsers.has(uid)) {
+          const j = jailedUsers.get(uid);
+          teleport(uid, { x: j.x, y: j.y, z: j.z, facing: j.facing });
+          positions.set(uid, { x: j.x, y: j.y, z: j.z, facing: j.facing });
+          return;
+        }
+        if (frozenUsers.has(uid)) {
+          const f = frozenUsers.get(uid);
+          teleport(uid, { x: f.x, y: f.y, z: f.z, facing: f.facing });
+          positions.set(uid, { x: f.x, y: f.y, z: f.z, facing: f.facing });
+          return;
+        }
+        const sp = stickySpots.get(uid);
+        if (sp) {
+          const dest = { x: sp.x, y: sp.y, z: sp.z, facing: sp.facing };
+          stopDanceLoop(uid);
+          teleport(uid, dest);
+          positions.set(uid, dest);
+          log('📍 إعادة ' + (data.user.username || uid) + ' تلقائياً إلى مكانه المحفوظ (' + sp.x + ',' + sp.y + ',' + sp.z + ')');
+        }
+      };
+      // نطبّقها مباشرة وبعد لحظة قصيرة لأن Highrise قد يرسل موقع الدخول الافتراضي (الرسبن) متأخراً
+      setTimeout(applyOnJoin, 120);
+      setTimeout(applyOnJoin, 650);
       if (settings.welcomeOnJoin === false) return;
-      sendGreeting('welcome', data.user, { whisper: settings.welcomeWhisper === true });
+      sendGreeting('welcome', data.user, { whisper: false });
       log('👋 ترحيب باللاعب:', data.user.username || uid, '(' + memberRole(data.user) + ')');
     }
     function handleUserLeft(data) {
@@ -1961,6 +2357,7 @@
       positions.delete(uid);
       recentJoins.delete(uid);
       if (uid === botUserId) return;
+      // لا نحذف التثبيت/السجن/مكان العودة: يُطبَّق تلقائياً عند عودة اللاعب
       if (settings.farewellOnLeave === false) return;
       sendGreeting('farewell', { id: uid, username: uname || data.user.username || '' }, { whisper: false });
       log('👋 وداع اللاعب:', uname || uid, '(' + memberRole({ id: uid, username: uname }) + ')');
@@ -2023,8 +2420,16 @@
       if (cmd.kind === 'teleport' && cmd.ref && cmd.ref.enabled === false) return;
 
       log('أمر من ' + (user.username || user.id) + ': ' + text + ' → ' + cmd.kind);
-      if (['fetch', 'return', 'hit', 'take'].indexOf(cmd.kind) === -1) {
+      if (['fetch', 'return', 'hit', 'take', 'freeze', 'unfreeze', 'jail'].indexOf(cmd.kind) === -1) {
         emitCommand({ user: user.username || user.id, userId: user.id, text: text, kind: cmd.kind, name: (cmd.ref && (cmd.ref.name || cmd.ref.emoteId)) || cmd.kind, ok: true });
+      }
+
+      // اللاعب المثبّت أو المسجون لا يستطيع الحركة ولا الرقص ولا الانتقال (يبقى قادراً على «توقف» وأوامر الإدارة)
+      const selfRestriction = (user.id && user.id !== botUserId) ? restrictionAnchor(user.id) : null;
+      if (selfRestriction && ['dance', 'teleport', 'up', 'down', 'custom'].indexOf(cmd.kind) !== -1) {
+        const why = selfRestriction.type === 'jail' ? 'أنت مسجون ⛓️' : 'أنت مثبّت 🧊';
+        reply(why + ' — لا يمكنك الحركة أو الرقص حتى يتم فكّك.', user, false, selfRestriction.type === 'jail' ? 'jail' : 'freeze');
+        return;
       }
 
       try {
@@ -2034,14 +2439,14 @@
             Array.from(danceLoops.keys()).forEach(function (uid) { stopDanceForUser(uid, { reset: true }); });
           } else {
             stopDanceForUser(user.id);
-            sendChatNow('⏹️ توقفت الرقصة ✅', user.id); // إشعار فوري بلا أي انتظار في الطابور
+            sendChatNow(withColor('⏹️ توقفت الرقصة ✅', 'stop'), user.id); // إشعار فوري بلا أي انتظار في الطابور
           }
           return;
         }
 
         if (cmd.kind === 'help') {
           const txt = helpText(user);
-          sendChat(txt, null); // في شات الروم عبر قائمة الإرسال المنتظمة دون قص
+          sendChat(withColor(txt, 'help'), null); // في شات الروم عبر قائمة الإرسال المنتظمة دون قص
           return;
         }
 
@@ -2060,8 +2465,8 @@
             lines.push(label + ' ' + (d.name || d.emoteId || '') + tag);
           });
           const txt = lines.join('\n');
-          // للاعب تُرسل القائمة في الخاص (Whisper) كي لا تُغرق شات الروم، ولوحة التحكم تراها في شات الروم والسجل
-          sendChat(txt, isPanel ? null : user.id);
+          // للاعب: تُرسل القائمة في الخاص كي لا تُغرق شات الروم، ولوحة التحكم تراها في شات الروم والسجل
+          sendChat(withColor(txt, 'danceList'), isPanel ? null : user.id);
           log('📋 أُرسلت قائمة الرقصات (' + active.length + ' رقصة) إلى ' + (user.username || user.id));
           return;
         }
@@ -2069,7 +2474,8 @@
         if (cmd.kind === 'dance') {
           const seed = cmd.ref.id || String(cmd.ref.words || '').split(/[،,]/)[0].trim() || cmd.ref.emoteId;
           startDanceLoop(cmd.ref.emoteId, user.id, { danceId: seed, seed: seed });
-          if (cmd.ref.reply) reply(cmd.ref.reply, user, cmd.ref.sensitive === true);
+          if (cmd.ref.reply) reply(cmd.ref.reply, user, false, 'dance');
+          else reply('💃 ' + (cmd.ref.name || 'الرقصة') + ' — اكتب «توقف» للإيقاف', user, false, 'dance');
           return;
         }
 
@@ -2082,9 +2488,11 @@
           };
           // انتقال مباشر فوري: حزمة TeleportRequest واحدة إلى نفس الإحداثيات المحفوظة بلا أي صعود/هبوط تدريجي
           directTeleport(user.id, dest);
+          setStickySpot(user.id, dest, user); // يعود لهذا المكان تلقائياً كلما خرج ودخل
           // إيموت الانتقال اختياري فقط عند تفعيله صراحة (لا نشغّل رقصة 11 ثانية تلقائياً)
           if (moveCfg.teleportEmote === true && moveCfg.teleportEmoteId) { stopDanceLoop(user.id); playEmote(moveCfg.teleportEmoteId, user.id); }
-          if (cmd.ref.reply && settings.teleportReply !== false) reply(cmd.ref.reply, user, false);
+          if (cmd.ref.reply && settings.teleportReply !== false) reply(cmd.ref.reply, user, false, 'teleport');
+          else if (settings.teleportReply !== false) reply('📍 تم نقلك إلى «' + (cmd.ref.name || 'المكان المحدد') + '» ✅', user, false, 'teleport');
           return;
         }
 
@@ -2097,6 +2505,8 @@
               stopDanceLoop(user.id);
               teleport(user.id, dest);
               positions.set(user.id, dest);
+              setStickySpot(user.id, dest, user);
+              reply(isUp ? '⬆️ تم رفعك خطوة للأعلى ✅' : '⬇️ تم تنزيلك خطوة للأسفل ✅', user, false, 'move');
             }).catch(function () {});
           };
           doMove();
@@ -2107,6 +2517,9 @@
         if (cmd.kind === 'return') { await executeReturn(user, cmd.arg, text, cmd); return; }
         if (cmd.kind === 'hit') { await executeHit(user, cmd.arg, text, cmd.ref || getAction('hit'), cmd); return; }
         if (cmd.kind === 'take') { await executeTake(user, cmd.arg, text, cmd.ref || getAction('take'), cmd); return; }
+        if (cmd.kind === 'freeze') { await executeFreeze(user, cmd.arg, text, cmd.ref || getAction('freeze'), cmd); return; }
+        if (cmd.kind === 'unfreeze') { await executeUnfreeze(user, cmd.arg, text, cmd.ref || getAction('unfreeze'), cmd); return; }
+        if (cmd.kind === 'jail') { await executeJail(user, cmd.arg, text, cmd.ref || getAction('jail'), cmd); return; }
 
         if (cmd.kind === 'custom') {
           const c = cmd.ref;
@@ -2122,7 +2535,7 @@
             teleport(user.id, dest);
             positions.set(user.id, dest);
           }
-          if (c.reply) reply(c.reply, user, c.sensitive === true);
+          if (c.reply) reply(c.reply, user, false, 'custom');
         }
       } catch (err) {
         log('خطأ أثناء تنفيذ الأمر:', err && err.message ? err.message : err);

@@ -1012,12 +1012,15 @@
     { id: 'vip', label: '⭐ VIP' },
     { id: 'public', label: '👤 اللاعبين العاديين' }
   ];
-  const ACTION_LABELS_CLIENT = { fetch: '🤲 جلب لاعب', 'return': '↩️ إرجاع لاعب', hit: '👋 ضرب لاعب', take: '🚚 خذ (نقل لاعب إلى لاعب)' };
+  const ACTION_LABELS_CLIENT = { fetch: '🤲 جلب لاعب', 'return': '↩️ إرجاع لاعب', hit: '👋 ضرب لاعب', take: '🚚 خذ (نقل لاعب إلى لاعب)', freeze: '🧊 تثبيت لاعب', unfreeze: '🔓 فك التثبيت/السجن', jail: '⛓️ سجن لاعب' };
   const ACTION_DESCS_CLIENT = {
-    fetch: 'جلب <الاسم> — ينقل الشخص إلى مكانك بالضبط (نفس x/y/z والاتجاه)',
+    fetch: 'جلب <الاسم> — ينقل الشخص إلى مكانك بالضبط (نفس x/y/z) ويجعله يتجه إلى نفس اتجاهك',
     'return': 'ارجاع أو ارجاع <الاسم> — يرجع اللاعب إلى موقعه الأصلي قبل الجلب/الخذ',
     hit: 'ضرب <الاسم> — الضارب يسوي emote-slap في مكانه والهدف يسوي emote-deathdrop',
-    take: 'خذ <اسم1> إلى <اسم2> — ينقل الشخص الأول إلى مكان الشخص الثاني بالضبط'
+    take: 'خذ <اسم1> إلى <اسم2> — ينقل الشخص الأول إلى مكان الشخص الثاني بالضبط ويتجه إلى اتجاه من أمر بالانتقال',
+    freeze: 'تثبيت <الاسم> — يجمد اللاعب في مكانه فلا يتحرك ولا يرقص حتى يُكتب «فك <الاسم>»',
+    unfreeze: 'فك <الاسم> — يفك التثبيت أو السجن ويعيد للاعب قدرته على الحركة',
+    jail: 'سجن <الاسم> — ينقل اللاعب لنقطة السجن المعزولة ويمنعه من الحركة حتى «فك <الاسم>»'
   };
   const MANAGER_PERM_DEFS = [
     { id: 'all', label: '⭐ كل الصلاحيات (كل الأوامر)' },
@@ -1030,6 +1033,8 @@
     { id: 'return', label: '↩️ إرجاع' },
     { id: 'hit', label: '👋 ضرب' },
     { id: 'take', label: '🚚 خذ' },
+    { id: 'freeze', label: '🧊 التثبيت والفك' },
+    { id: 'jail', label: '⛓️ السجن' },
     { id: 'admin', label: '🛡️ أوامر الإدارة (اضف/ازل مشرف وVIP واداري وانتقالات...)' }
   ];
 
@@ -1105,7 +1110,7 @@
     cfg.destinations = Array.isArray(cfg.destinations) ? cfg.destinations : [];
     cfg.customCommands = Array.isArray(cfg.customCommands) ? cfg.customCommands : [];
     cfg.settings.actionCommands = cfg.settings.actionCommands || {};
-    ['fetch', 'return', 'hit', 'take'].forEach(function (k) {
+    ['fetch', 'return', 'hit', 'take', 'freeze', 'unfreeze', 'jail'].forEach(function (k) {
       if (!cfg.settings.actionCommands[k]) cfg.settings.actionCommands[k] = { words: '', access: 'public', enabled: true };
     });
     cfg.settings.managers = Array.isArray(cfg.settings.managers) ? cfg.settings.managers : [];
@@ -1588,7 +1593,7 @@
     const filter = $('#botpCmdFilter') ? $('#botpCmdFilter').value : 'all';
     let items = [];
     if (filter === 'all' || filter === 'system') {
-      ['fetch', 'return', 'hit', 'take'].forEach(function (k) {
+      ['fetch', 'return', 'hit', 'take', 'freeze', 'unfreeze', 'jail'].forEach(function (k) {
         if (!cfg.settings.actionCommands[k]) cfg.settings.actionCommands[k] = { words: '', access: 'public', enabled: true };
         items.push({ type: 'action', key: k, ref: cfg.settings.actionCommands[k] });
       });
@@ -1911,7 +1916,10 @@
       { key: 'fetch', def: 'جلب, اجلب, جيب, اجلب, جلب لاعب, هات, هاته, fetch, bring' },
       { key: 'return', def: 'ارجاع, ارجع, رجع, رجعه, رجوع, return, back' },
       { key: 'hit', def: 'ضرب, اضرب, صفعة, صفعه, اصفعه, اضربه, slap, hit, punch' },
-      { key: 'take', def: 'خذ, خذوا, ودي, اودي, نقل, انقل, take, move' }
+      { key: 'take', def: 'خذ, خذوا, ودي, اودي, نقل, انقل, take, move' },
+      { key: 'freeze', def: 'تثبيت, ثبت, اثبت, فريز, freeze, fix' },
+      { key: 'unfreeze', def: 'فك, فك التثبيت, فك تثبيت, فك السجن, فك سجن, حرر, unfreeze, unfix, release' },
+      { key: 'jail', def: 'سجن, احبس, اسجن, حبس, سجنه, jail, prison' }
     ];
     for (const a of acts) {
       const cfgA = ac[a.key] || {};

@@ -171,7 +171,7 @@ function migrateDanceLayout(cfg) {
   cfg.dances = merged.concat(extras);
   cfg.settings._danceLayoutV3 = true;
   cfg.settings._danceLayoutV2 = true;
-  if (cfg.settings.welcomeWhisper === undefined) cfg.settings.welcomeWhisper = true;
+  if (cfg.settings.welcomeWhisper === undefined) cfg.settings.welcomeWhisper = false;
   return sanitizeFreeConfig(cfg) || true;
 }
 
@@ -404,6 +404,9 @@ function catalogOf(cfg) {
   pushAction('return', 'ارجاع، ارجع، رجع', 'ارجاع أو ارجاع <الاسم> — يرجع اللاعب إلى موقعه الأصلي قبل الجلب');
   pushAction('hit', 'ضرب، اضرب، صفعة', 'ضرب <الاسم> — أنت تسوي رقصة الضرب واللاعب المذكور تسوي رقصة السقوط');
   pushAction('take', 'خذ، خذوا، ودي، اودي، نقل، انقل، take, move', 'خذ <اسم1> إلى <اسم2> — ينقل الأول إلى مكان الثاني بالضبط');
+  pushAction('freeze', 'تثبيت، ثبت، اثبت، فريز، freeze, fix', 'تثبيت <الاسم> — يجمّد اللاعب في مكانه تماماً فلا يتحرك ولا يرقص حتى يُكتب «فك <الاسم>»');
+  pushAction('unfreeze', 'فك، فك التثبيت، فك تثبيت، فك السجن، فك سجن، حرر، unfreeze, unfix, release', 'فك <الاسم> — يفك التثبيت أو السجن ويعيد للاعب قدرته على الحركة (والمسجون يعود لمكانه قبل السجن)');
+  pushAction('jail', 'سجن، احبس، اسجن، حبس، سجنه، jail, prison', 'سجن <الاسم> — ينقل اللاعب إلى نقطة سجن معزولة ويمنعه من الحركة حتى يُكتب «فك <الاسم>»');
   list.push({ kind: 'system', id: 'downWords', category: 'حركة', name: 'تحريك لأسفل', words: mv.downWords || '', access: mv.access || 'public', roles: mvRoles, rolesLabel: rolesText(mvRoles), enabled: mv.enabled !== false, description: 'ينزل اللاعب خطوة لأسفل', settingsKey: 'movement.downWords' });
   list.push({ kind: 'system', id: 'danceAliases', category: 'رقصات', name: 'بادئات الرقص', words: st.danceAliases || '', access: 'public', roles: ['public'], enabled: true, description: 'رقصة / رقص / dance', settingsKey: 'danceAliases' });
   list.push({ kind: 'system', id: 'teleportAliases', category: 'انتقال', name: 'بادئات الانتقال', words: st.teleportAliases || '', access: 'public', roles: ['public'], enabled: true, description: 'روح / انتقل / اذهب / tp / go', settingsKey: 'teleportAliases' });
@@ -422,7 +425,7 @@ function catalogOf(cfg) {
   });
   return list;
 }
-const ACTION_LABELS = { fetch: 'جلب لاعب', return: 'إرجاع لاعب', hit: 'ضرب لاعب', take: 'خذ (نقل لاعب إلى لاعب)' };
+const ACTION_LABELS = { fetch: 'جلب لاعب', return: 'إرجاع لاعب', hit: 'ضرب لاعب', take: 'خذ (نقل لاعب إلى لاعب)', freeze: 'تثبيت لاعب', unfreeze: 'فك التثبيت/السجن', jail: 'سجن لاعب' };
 
 function smartEnv() {
   return {
@@ -477,15 +480,15 @@ function runDoctor(user, problem) {
   }
 
   // 1.5) أوامر جلب / ارجاع / ضرب
-  if (wants(['جلب', 'اجلب', 'جيب', 'ارجاع', 'ارجع', 'ضرب', 'اضرب', 'صفعه', 'صفعة', 'اسم', 'لاعب'])) {
+  if (wants(['جلب', 'اجلب', 'جيب', 'ارجاع', 'ارجع', 'ضرب', 'اضرب', 'صفعه', 'صفعة', 'تثبيت', 'فك', 'سجن', 'اسم', 'لاعب'])) {
     const st = cfg.settings || {};
     if (!st.actionCommands) st.actionCommands = {};
-    ['fetch', 'return', 'hit', 'take'].forEach(function (k) {
+    ['fetch', 'return', 'hit', 'take', 'freeze', 'unfreeze', 'jail'].forEach(function (k) {
       const def = (DEFAULT_CONFIG.settings.actionCommands || {})[k] || {};
-      st.actionCommands[k] = Object.assign({ access: 'public', enabled: true }, st.actionCommands[k] || {});
+      st.actionCommands[k] = Object.assign({ access: def.access || ((k === 'freeze' || k === 'unfreeze' || k === 'jail') ? 'vip' : 'public'), roles: def.roles || undefined, enabled: true }, st.actionCommands[k] || {});
       if (!st.actionCommands[k].words) { st.actionCommands[k].words = def.words || ''; changed = true; }
     });
-    info('أوامر الأسماء فعّالة: جلب <الاسم> (إلى مكانك بالضبط) · ارجاع · ضرب <الاسم> · خذ <اسم> إلى <اسم>');
+    info('أوامر الأسماء فعّالة: جلب <الاسم> (إلى مكانك بالضبط) · ارجاع · ضرب <الاسم> · خذ <اسم> إلى <اسم> · تثبيت <اسم> · فك <اسم> · سجن <اسم>');
   }
 
   // 2) الترحيب باللاعبين
@@ -1212,6 +1215,19 @@ function serveFile(res, filePath) {
 const server = http.createServer(async function (req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+
+  // فحص صحة عام (بدون تسجيل دخول) — يستخدمه المنبّه الخارجي لإبقاء الخدمة المجانية مستيقظة
+  if ((p === '/health' || p === '/ping' || p === '/api/health') && req.method === 'GET') {
+    json(res, 200, {
+      ok: true,
+      running: !!running,
+      connected: !!(status && status.connected),
+      bots: (typeof getBotList === 'function' ? getBotList().length : 0),
+      uptimeSec: Math.round(process.uptime()),
+      time: Date.now()
+    });
+    return;
+  }
 
   // صفحة الدخول
   if (p === '/login' && req.method === 'GET') {
