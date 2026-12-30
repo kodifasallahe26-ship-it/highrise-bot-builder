@@ -61,7 +61,7 @@
     let lastWarnAt = 0;  // targetUserId -> {emoteId, at}
     const pending = new Map();     // rid -> {resolve, reject, timer}
     const cooldowns = new Map();   // userId -> timestamp
-    const danceLoops = new Map();  // userId -> {timer, emoteId}
+    const danceLoops = new Map();  // userId -> {timer, ackTimer, emoteId, gen, ticks, ...}
     // ===== التثبيت / السجن / تثبيت مكان العودة بعد الخروج =====
     const frozenUsers = new Map();   // userId -> {x,y,z,facing,by,byName,at}
     const jailedUsers = new Map();   // userId -> {x,y,z,facing,back:{x,y,z,facing},by,byName,at}
@@ -1085,14 +1085,16 @@
     }
 
     // ===== الرقصات المكررة بلا نهاية + إيقاف فوري حقيقي =====
-    // Highrise يبدأ الحركة عند معالجة السيرفر لطلب EmoteRequest ويرسل EmoteResponse بنفس rid.
-    // (الخطأ السابق: كنا نجدول التجديد من لحظة الإرسال لا من لحظة رد السيرفر، فيصل الطلب التالي
-    //  قبل نهاية الحركة بزمن الذهاب والعودة ~0.2s فيُعاد تشغيل الرقصة من أولها وتظهر وضعية الوقوف).
-    // الحل: نحسب لحظة بدء الحركة الحقيقية من توقيت الإرسال ورد السيرفر، ونرسل التجديد ليوصل
-    // السيرفر في اللحظة التي تنتهي فيها الحركة تماماً (+ هامش أمان صغير جداً 20ms).
-    const DANCE_ACK_TIMEOUT_MS = 1500; // إن لم يصل EmoteResponse نعيد المحاولة
-    const DANCE_TAIL_MS = 20;          // هامش أمان بعد نهاية الحركة يمنع الوصول المبكر (الذي يقطع الرقصة)
-    const DANCE_MIN_INTERVAL_MS = 500;
+    // Highrise يستبدل الحركة الجارية فوراً بأي EmoteRequest جديد (يرسل EmoteResponse بنفس rid).
+    // لذلك نُرسل الجولة التالية بحيث تصل للسيرفر *قبل* نهاية الحركة الحالية بهامش استباق (lead):
+    // إن وصل الطلب بعد نهاية الحركة ولو لعشرات الأجزاء من الثانية تظهر وضعية الوقوف.
+    // الجدولة تعتمد على لحظة الإرسال نفسها وليس على لحظة وصول EmoteResponse (الذي يتأخر
+    // ويتذبذب مع الشبكة/ضغط السيرفر)، ونضيف عليها تأخر المؤقّت المرصود تلقائياً.
+    const DANCE_ACK_TIMEOUT_MS = 4000; // مؤقّت أمان فقط إن لم يصل أي رد إطلاقاً
+    const DANCE_LEAD_RATIO = 0.10;     // الاستباق = ~10% من مدة الرقصة
+    const DANCE_LEAD_MIN_MS = 250;     // حد أدنى للاستباق يغطي تذبذب المؤقّت والشبكة
+    const DANCE_LEAD_MAX_MS = 1200;    // حد أقصى كي لا تُقطع الرقصات الطويلة كثيراً
+    const DANCE_MIN_INTERVAL_MS = 350;
     const DANCE_RESET_EMOTE = 'idle';
     let lastLoopStatusAt = 0;
 
@@ -1143,7 +1145,10 @@
     function stopDanceLoop(userId) {
       const key = String(userId);
       const loop = danceLoops.get(key);
-      if (loop && loop.timer) { clearTimeout(loop.timer); clearInterval(loop.timer); }
+      if (loop) {
+        if (loop.timer) { clearTimeout(loop.timer); loop.timer = null; }
+        if (loop.ackTimer) { clearTimeout(loop.ackTimer); loop.ackTimer = null; }
+      }
       danceLoops.delete(key);
     }
 
@@ -1154,12 +1159,23 @@
       return 3200;
     }
 
-    // الفاصل المرجعي لعرض الحالة في التشخيص: المدة الكاملة + هامش صغير.
+    // هامش الاستباق: نرسل الطلب التالي قبل نهاية الحركة الحالية بهذا القدر.
+    // كلما تأخر مؤقّت Node (ضغط/GC) زدنا الاستباق تلقائياً كي لا يتأخر الإرسال عن النهاية.
+    function danceLeadMs(emoteId, extraLagMs) {
+      const dur = emoteDurationMs(emoteId);
+      let lead = Math.round(dur * DANCE_LEAD_RATIO);
+      lead = Math.max(DANCE_LEAD_MIN_MS, Math.min(DANCE_LEAD_MAX_MS, lead));
+      lead += Math.max(0, Math.min(400, Math.round(extraLagMs || 0)));
+      // لا نستهلك أكثر من 45% من الرقصات القصيرة جداً
+      return Math.max(80, Math.min(lead, Math.round(dur * 0.45)));
+    }
+
+    // الفاصل الفعلي بين الإرسالات (المدة ناقص الاستباق) — للعرض في التشخيص.
     function danceIntervalMs(emoteId) {
       const custom = Number(settings.danceRepeatMs);
       if (Number.isFinite(custom) && custom >= 1000) return Math.round(custom);
       const dur = emoteDurationMs(emoteId);
-      return Math.max(DANCE_MIN_INTERVAL_MS, dur + DANCE_TAIL_MS);
+      return Math.max(DANCE_MIN_INTERVAL_MS, dur - danceLeadMs(emoteId, 0));
     }
 
     // يتبع سلسلة الاستبدال (orig -> free1 -> free2 ...) مع حماية من الدوران اللانهائي
@@ -1188,7 +1204,9 @@
       if (!cur || cur.gen !== rec.gen) return;
       if (cur.timer) { clearTimeout(cur.timer); cur.timer = null; }
       const snapshot = { userId: rec.userId, gen: rec.gen };
-      cur.timer = setTimeout(function () { sendDanceAttempt(snapshot); }, Math.max(40, Math.round(delay || 0)));
+      const ms = Math.max(40, Math.round(delay || 0));
+      cur.timerDueAt = Date.now() + ms;
+      cur.timer = setTimeout(function () { sendDanceAttempt(snapshot, 'timer'); }, ms);
     }
 
     function hasCustomDanceRepeat() {
@@ -1196,16 +1214,29 @@
       return Number.isFinite(custom) && custom >= 1000 ? Math.round(custom) : 0;
     }
 
-    // إرسال طلب الرقصة الآن. ننتظر EmoteResponse (وإن لم يصل خلال DANCE_ACK_TIMEOUT_MS نعيد الإرسال).
-    function sendDanceAttempt(cur) {
+    // إرسال طلب الرقصة الآن، وجدولة الطلب التالي فوراً من لحظة الإرسال (قبل نهاية الحركة بهامش الاستباق).
+    // EmoteResponse لم يعد يحدد موعد الجولة التالية؛ له مؤقّت أمان منفصل فقط (ackTimer).
+    function sendDanceAttempt(cur, reason) {
       if (!cur) return;
       const key = String(cur.userId);
       const live = danceLoops.get(key);
       if (!live || live.gen !== cur.gen) return;
-      if (stopped) { if (live.timer) { clearTimeout(live.timer); live.timer = null; } danceLoops.delete(key); return; }
+      if (stopped) {
+        if (live.timer) { clearTimeout(live.timer); live.timer = null; }
+        if (live.ackTimer) { clearTimeout(live.ackTimer); live.ackTimer = null; }
+        danceLoops.delete(key);
+        return;
+      }
       if (!ws || ws.readyState !== 1) { armDanceTimer(live, 600); return; }
       try {
         if (shouldStopDisabledDance(live)) { stopDanceLoop(key); return; }
+        // قياس تأخر المؤقّت الفعلي عن موعده (ضغط السيرفر/GC) لتعويضه في الاستباق القادم
+        if (reason === 'timer' && live.timerDueAt) {
+          const lag = Math.max(0, Math.min(1500, Date.now() - live.timerDueAt));
+          live.lagEmaMs = Math.round(((live.lagEmaMs || 0) * 0.6) + (lag * 0.4));
+          live.lagPeakMs = Math.max((live.lagPeakMs || 0) * 0.92, Math.min(600, lag));
+        }
+        if (live.ackTimer) { clearTimeout(live.ackTimer); live.ackTimer = null; }
         const mapped = resolveLoopEmote(live.origEmoteId);
         live.emoteId = mapped;
         live.period = emoteDurationMs(mapped);
@@ -1215,16 +1246,31 @@
         if (!rid) { armDanceTimer(live, 600); return; }
         live.pendingRids = new Set([String(rid)]);
         live.waitingAck = true;
-        armDanceTimer(live, DANCE_ACK_TIMEOUT_MS); // مؤقت أمان فقط حتى يصل EmoteResponse
+        const custom = hasCustomDanceRepeat();
+        let delay;
+        if (custom) {
+          delay = Math.max(50, custom);
+        } else {
+          const extraLag = Math.max(live.lagEmaMs || 0, Math.min(300, live.lagPeakMs || 0));
+          const lead = danceLeadMs(mapped, extraLag);
+          delay = Math.max(DANCE_MIN_INTERVAL_MS, live.period - lead);
+        }
+        armDanceTimer(live, delay);
+        // مؤقّت أمان للـ ACK فقط: إن لم يصل أي رد إطلاقاً (طلب مفقود) نعيد المحاولة
+        const snapshot = { userId: live.userId, gen: live.gen };
+        live.ackTimer = setTimeout(function () {
+          const curLoop = danceLoops.get(key);
+          if (!curLoop || curLoop.gen !== live.gen || !curLoop.waitingAck) return;
+          sendDanceAttempt(snapshot, 'ack-timeout');
+        }, Math.max(1500, DANCE_ACK_TIMEOUT_MS));
       } catch (e) {
         log('⚠️ خطأ أثناء تكرار الرقصة — إعادة المحاولة تلقائياً:', e && e.message ? e.message : e);
         armDanceTimer(live, 600);
       }
     }
 
-    // EmoteResponse = السيرفر استلم الطلب وبدأ الحركة فعلياً في لحظة قريبة من (وقت الإرسال + نصف زمن الذهاب والعودة).
-    // جدولة الطلب التالي: يصل السيرفر في لحظة (بداية الحركة + مدتها + هامش صغير) فلا يسبق نهايتها
-    // ولا تتأخر عنها إلا بأجزاء من الثانية = بلا وضعية وقوف بين الجولات.
+    // EmoteResponse = السيرفر استلم الطلب. نكتفي بإلغاء مؤقّت الأمان وتحديث التشخيص،
+    // ولا نعيد جدولة الجولة التالية هنا (المؤقّت مجدول مسبقاً من لحظة الإرسال).
     function handleEmoteAck(data) {
       const rid = data && data.rid ? String(data.rid) : '';
       if (!rid) return;
@@ -1237,21 +1283,11 @@
       const now = Date.now();
       const sentAt = entry.at || now;
       const rtt = Math.max(0, now - sentAt);
-      const halfRtt = rtt / 2;
-      const startAt = sentAt + halfRtt; // تقدير لحظة بدء الحركة على السيرفر
-      cur.lastStartAt = startAt;
+      cur.lastAckRttMs = rtt;
+      cur.lastStartAt = sentAt + (rtt / 2);
       cur.waitingAck = false;
+      if (cur.ackTimer) { clearTimeout(cur.ackTimer); cur.ackTimer = null; }
       cur.pendingRids.clear();
-      const custom = hasCustomDanceRepeat();
-      if (custom) {
-        // إعداد يدوي من المالك: نرسل كل danceRepeatMs من لحظة الإرسال
-        armDanceTimer(cur, Math.max(20, (sentAt + custom) - now));
-      } else {
-        const dur = emoteDurationMs(cur.emoteId);
-        const desiredStartAt = startAt + dur + DANCE_TAIL_MS; // متى نريد أن يبدأ السيرفر الجولة التالية
-        const desiredSendAt = desiredStartAt - halfRtt;       // وقت الإرسال كي يصل في اللحظة المطلوبة
-        armDanceTimer(cur, Math.max(20, desiredSendAt - now));
-      }
       if (Date.now() - lastLoopStatusAt > 1500) {
         lastLoopStatusAt = Date.now();
         try { notifyStatus(); } catch (e) {}
@@ -1269,7 +1305,8 @@
       stopDanceLoop(key);
       const gen = (loopGeneration++);
       const rec = {
-        userId: key, timer: null, emoteId: send0, origEmoteId: origId, seed: seed,
+        userId: key, timer: null, ackTimer: null, timerDueAt: 0, lagEmaMs: 0, lagPeakMs: 0,
+        emoteId: send0, origEmoteId: origId, seed: seed,
         danceId: o.danceId || '', custom: !!o.custom, gen: gen, period: emoteDurationMs(send0),
         ticks: 0, startedAt: Date.now(), lastSentAt: Date.now()
       };
@@ -2860,7 +2897,10 @@
       stopped = true;
       connGeneration++;
       if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-      danceLoops.forEach(function (l) { if (l.timer) { clearTimeout(l.timer); clearInterval(l.timer); } });
+      danceLoops.forEach(function (l) {
+        if (l.timer) { clearTimeout(l.timer); l.timer = null; }
+        if (l.ackTimer) { clearTimeout(l.ackTimer); l.ackTimer = null; }
+      });
       danceLoops.clear();
       pendingActionTimers.forEach(function (arr) { arr.forEach(function (t) { clearTimeout(t); }); });
       pendingActionTimers.clear();
@@ -2900,7 +2940,12 @@
           activeLoops: danceLoops.size,
           loopTicks: (function () { let n = 0; danceLoops.forEach(function (l) { n += (l && l.ticks) || 0; }); return n; })(),
           loops: Array.from(danceLoops.values()).map(function (l) {
-            return { emoteId: l.emoteId, origEmoteId: l.origEmoteId, ticks: l.ticks || 0, periodMs: danceIntervalMs(l.emoteId), ageMs: Date.now() - (l.startedAt || Date.now()) };
+            return {
+              emoteId: l.emoteId, origEmoteId: l.origEmoteId, ticks: l.ticks || 0, periodMs: danceIntervalMs(l.emoteId),
+              leadMs: danceLeadMs(l.emoteId, Math.max(l.lagEmaMs || 0, Math.min(300, l.lagPeakMs || 0))),
+              lagEmaMs: l.lagEmaMs || 0, lastAckRttMs: l.lastAckRttMs || 0,
+              ageMs: Date.now() - (l.startedAt || Date.now())
+            };
           }),
           positions: positions.size,
           savedSpots: savedSpots.size
