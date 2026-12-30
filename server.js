@@ -395,7 +395,7 @@ function catalogOf(cfg) {
       settingsKey: 'settings.actionCommands.' + key
     });
   }
-  list.push({ kind: 'system', id: 'stopWords', category: 'أساسية', name: 'إيقاف الرقصة', words: st.stopWords || '', access: 'public', roles: ['public'], enabled: true, description: 'توقف / 0 / stop / اوقف — يوقف أي رقصة فوراً (للجميع دائماً)', settingsKey: 'stopWords' });
+  list.push({ kind: 'system', id: 'stopWords', category: 'أساسية', name: 'إيقاف الرقصة', words: st.stopWords || '', access: 'public', roles: ['public'], enabled: true, description: 'توقف / 0 / stop / اوقف — يوقف الرقصة والحركة الجارية فوراً (EmoteRequest idle) بلا انتظار انتهاء المدة وبلا Teleport (للجميع دائماً)', settingsKey: 'stopWords' });
   list.push({ kind: 'system', id: 'helpWords', category: 'أساسية', name: 'قائمة الأوامر', words: st.helpWords || '', access: 'public', roles: ['public'], enabled: true, description: 'اوامر / مساعدة / help — يرسل الأوامر حسب رتبة اللاعب', settingsKey: 'helpWords' });
   list.push({ kind: 'system', id: 'danceListWords', category: 'أساسية', name: 'قائمة الرقصات', words: st.danceListWords || '', access: 'public', roles: ['public'], enabled: true, description: 'قائمة الرقصات / الرقصات / dances — يعرض كل الرقصات بأرقامها في الخاص', settingsKey: 'danceListWords' });
   const mvRoles = rolesOfItem({ roles: mv.roles, access: mv.access || 'public' });
@@ -526,7 +526,7 @@ function runDoctor(user, problem) {
   if (wants(['رقص', 'ايموت', 'emote', 'not free', 'خاص', 'مجاني', 'تكرار'])) {
     info('لا يقوم الطبيب بإيقاف رقصاتك تلقائياً من سجلات قديمة — لا تُعطَّل رقصة إلا بضغطك أنت أو رفضها الحي من Highrise عند تكرارها');
     const activeDancesCount = (cfg.dances || []).filter(function (d) { return d.enabled !== false; }).length;
-    info('الرقصات النشطة حالياً: ' + activeDancesCount + ' — تُكرَّر تلقائياً حسب مدتها الحقيقية حتى تكتب «توقف» · والأوامر تعمل فقط عند كتابتها وحدها');
+    info('الرقصات النشطة حالياً: ' + activeDancesCount + ' — كل رقصة تتجدد تلقائياً بلا نهاية (تُعاد قبل انتهاء مدتها بـ 250ms) حتى تُكتب «توقف» فتتوقف الحركة الجارية فوراً · والأوامر تعمل فقط عند كتابتها وحدها');
   }
 
   // 5) حفظ وتطبيق مباشر دون فصل الاتصال أو إعادة تشغيل البوت أبداً

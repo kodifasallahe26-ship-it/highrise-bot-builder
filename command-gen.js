@@ -57,7 +57,7 @@
     { id: 'fetch', label: 'جلب لاعب إلى نفس مكان المنفّذ بالضبط', needsArg: true, needsName: true },
     { id: 'return', label: 'إرجاع لاعب لمكانه المحفوظ', needsArg: false },
     { id: 'hit', label: 'ضرب لاعب (إيموت بلا أي انتقال)', needsArg: true, needsName: true },
-    { id: 'stop', label: 'توقف الرقصة (بلا نقل ولا إيموت)', needsArg: false },
+    { id: 'stop', label: 'توقف فوري (يلغي التكرار ويرسل idle لإيقاف الحركة الجارية فوراً بلا نقل)', needsArg: false },
     { id: 'help', label: 'قائمة الأوامر', needsArg: false },
     { id: 'up', label: 'صعود/فوق', needsArg: false },
     { id: 'down', label: 'نزول/تحت', needsArg: false },

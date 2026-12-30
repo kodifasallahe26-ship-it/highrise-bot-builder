@@ -55,6 +55,7 @@
     const pendingActionTimers = new Map();
     const pendingTeleport = new Map();
     const runtimeSwap = new Map(); // origEmoteId -> free fallback picked at runtime after server rejection
+    const sentEmotesByRid = new Map(); // rid -> {emoteId, userId, reset, at} لمعرفة الإيموت المرفوض بدقة من رد السيرفر
     let replyCapture = null;       // used by panel command runner to show bot replies
     let loopGeneration = 1;
     let lastWarnAt = 0;  // targetUserId -> {emoteId, at}
@@ -1016,70 +1017,173 @@
       };
     }
 
-    // ===== حل توقف الرقصة فوراً وبدون نقل اللاعب وبدون رقصة إضافية =====
+    // ===== الرقصات المكررة بلا نهاية + إيقاف فوري حقيقي =====
+    // رقصات Highrise تُرسل كطلب EmoteRequest لكل جولة. نعيد الإرسال قبل نهاية الحركة بقليل
+    // (مثل إعادة التشغيل الاستباقية) حتى لا تظهر فجوة توقف بين الجولات، ونعيد المحاولة دائماً
+    // عند أي خطأ/انقطاع بدل أن تموت الحلقة.
+    const DANCE_LEAD_MS = 250;
+    const DANCE_MIN_INTERVAL_MS = 500;
+    const DANCE_RESET_EMOTE = 'idle';
+
+    function rememberSentEmote(rid, emoteId, userId, isReset) {
+      if (!rid) return;
+      const now = Date.now();
+      sentEmotesByRid.set(String(rid), { emoteId: String(emoteId), userId: String(userId), reset: isReset === true, at: now });
+      if (sentEmotesByRid.size > 200) {
+        const cutoff = now - 120000;
+        sentEmotesByRid.forEach(function (v, k) {
+          if (!v || v.at < cutoff) sentEmotesByRid.delete(k);
+        });
+        while (sentEmotesByRid.size > 400) {
+          const oldest = sentEmotesByRid.keys().next().value;
+          sentEmotesByRid.delete(oldest);
+        }
+      }
+    }
+
     function playEmote(emoteId, userId) {
       if (!emoteId || !userId) return;
-      lastEmotes.set(String(userId), { emoteId: String(emoteId), at: Date.now() });
-      nonLoopEmotes.set(String(userId) + ':' + String(emoteId), Date.now());
-      return send({
+      const sid = String(emoteId), uid = String(userId);
+      lastEmotes.set(uid, { emoteId: sid, at: Date.now() });
+      nonLoopEmotes.set(uid + ':' + sid, Date.now());
+      const rid = send({
         _type: 'EmoteRequest',
-        emote_id: String(emoteId),
-        target_user_id: userId
+        emote_id: sid,
+        target_user_id: uid
       });
+      if (rid) rememberSentEmote(rid, sid, uid, false);
+      return rid;
+    }
+
+    // إيموت "idle" هو إرجاع اللاعب لوضع الوقوف الطبيعي فوراً (يُستخدم في بوتات Highrise المعروفة
+    // لإلغاء أي حركة جارية فوراً). لا نضعه في خريطة lastEmotes حتى لا يُعامل كرقصة قابلة للاستبدال.
+    function resetEmoteNow(userId) {
+      if (!userId) return false;
+      if (!ws || ws.readyState !== 1) return false;
+      const rid = send({
+        _type: 'EmoteRequest',
+        emote_id: DANCE_RESET_EMOTE,
+        target_user_id: String(userId)
+      });
+      if (rid) rememberSentEmote(rid, DANCE_RESET_EMOTE, String(userId), true);
+      return !!rid;
     }
 
     function stopDanceLoop(userId) {
-      const loop = danceLoops.get(userId);
+      const key = String(userId);
+      const loop = danceLoops.get(key);
       if (loop && loop.timer) { clearTimeout(loop.timer); clearInterval(loop.timer); }
-      danceLoops.delete(userId);
+      danceLoops.delete(key);
     }
 
     function emoteDurationMs(emoteId) {
+      let sec = Number(EMOTE_DURATIONS[emoteId]) || 0;
+      if (!sec) { const defD = dances.find(function (d) { return d && d.emoteId === emoteId && Number(d.duration) > 0; }); if (defD) sec = Number(defD.duration) || 0; }
+      if (sec >= 0.5) return Math.max(700, Math.round(sec * 1000));
+      return 3200;
+    }
+
+    // الفاصل بين كل إرسال والذي يليه: المدة الكاملة للحركة ناقص هامش بسيط حتى تُستأنف الرقصة
+    // قبل أن تنتهي فعلياً (بلا لحظة توقف). إن حدّد المالك settings.danceRepeatMs (>=1000ms) يُحترم كما هو.
+    function danceIntervalMs(emoteId) {
       const custom = Number(settings.danceRepeatMs);
       if (Number.isFinite(custom) && custom >= 1000) return Math.round(custom);
-      let sec = Number(EMOTE_DURATIONS[emoteId]) || 0;
-      if (!sec) { const defD = dances.find(function (d) { return d && d.emoteId === emoteId && Number(d.duration) > 0; }); if (defD) sec = Number(defD.duration); }
-      // مدة الحركة الحقيقية بالكامل + هامش 150ms حتى لا تقطع الإيموت في منتصفها ولا تتوقف أبداً
-      if (sec >= 0.8) return Math.max(1100, Math.round(sec * 1000) + 150);
-      return 3200;
+      return Math.max(DANCE_MIN_INTERVAL_MS, emoteDurationMs(emoteId) - DANCE_LEAD_MS);
+    }
+
+    // يتبع سلسلة الاستبدال (orig -> free1 -> free2 ...) مع حماية من الدوران اللانهائي
+    function resolveLoopEmote(origId) {
+      let id = String(origId || '');
+      const seen = Object.create(null);
+      for (let i = 0; i < 8; i++) {
+        if (!id || seen[id]) break;
+        seen[id] = true;
+        const next = runtimeSwap.get(id);
+        if (!next || String(next) === id) break;
+        id = String(next);
+      }
+      return id;
+    }
+
+    function shouldStopDisabledDance(cur) {
+      if (!cur || cur.custom || !cur.danceId) return false;
+      const def = dances.find(function (d) { return (d.id || '') === cur.danceId; });
+      return !!(def && def.enabled === false);
+    }
+
+    function armDanceTimer(rec, delay) {
+      if (!rec) return;
+      const cur = danceLoops.get(rec.userId);
+      if (!cur || cur.gen !== rec.gen) return;
+      if (cur.timer) { clearTimeout(cur.timer); cur.timer = null; }
+      cur.timer = setTimeout(function () { danceTick(rec.userId, rec.gen); }, Math.max(80, Math.round(delay || 0)));
+    }
+
+    function danceTick(userId, gen) {
+      const key = String(userId);
+      const cur = danceLoops.get(key);
+      if (!cur || cur.gen !== gen) return;
+      if (stopped) {
+        if (cur.timer) { clearTimeout(cur.timer); cur.timer = null; }
+        danceLoops.delete(key);
+        return;
+      }
+      // انقطاع مؤقت: نُبقي الحلقة حية ونعيد المحاولة بسرعة إلى أن يعود الاتصال
+      if (!ws || ws.readyState !== 1) { armDanceTimer(cur, 800); return; }
+      try {
+        if (shouldStopDisabledDance(cur)) {
+          if (cur.timer) { clearTimeout(cur.timer); cur.timer = null; }
+          danceLoops.delete(key);
+          return;
+        }
+        const mapped = resolveLoopEmote(cur.origEmoteId);
+        cur.emoteId = mapped;
+        cur.period = emoteDurationMs(mapped);
+        cur.ticks = (cur.ticks || 0) + 1;
+        cur.lastSentAt = Date.now();
+        playEmote(mapped, cur.userId);
+        // الجدولة التالية تُحسب من لحظة الإرسال الحالية (بلا تراكم تأخير الشبكة)
+        armDanceTimer(cur, danceIntervalMs(mapped));
+      } catch (e) {
+        // أي خطأ غير متوقع لا يوقف التكرار أبداً
+        log('⚠️ خطأ أثناء تكرار الرقصة — إعادة المحاولة تلقائياً:', e && e.message ? e.message : e);
+        armDanceTimer(cur, 1000);
+      }
     }
 
     function startDanceLoop(emoteId, userId, opts) {
       if (!emoteId || !userId) return;
+      const key = String(userId);
       const o = (typeof opts === 'string') ? { danceId: opts } : (opts || {});
       const seed = o.seed || o.danceId || String(emoteId);
       const origId = String(emoteId);
       // لو رفض السيرفر هذا الإيموت سابقاً (not free / owned) نستخدم البديل المجاني المسجّل دون تغيير الإعدادات
-      const send0 = runtimeSwap.get(origId) || origId;
-      stopDanceLoop(userId);
-      playEmote(send0, userId);
-      const period = emoteDurationMs(send0);
+      const send0 = resolveLoopEmote(origId);
+      stopDanceLoop(key);
       const gen = (loopGeneration++);
-      danceLoops.set(userId, { timer: null, emoteId: send0, origEmoteId: origId, seed: seed, danceId: o.danceId || '', custom: !!o.custom, gen: gen, period: period });
-      function tick() {
-        const cur = danceLoops.get(userId);
-        if (!cur || cur.gen !== gen) return;
-        if (stopped) { danceLoops.delete(userId); return; }
-        if (!ws || ws.readyState !== 1) { cur.timer = setTimeout(tick, 2000); return; }
-        if (!cur.custom && cur.danceId) {
-          const def = dances.find(function (d) { return (d.id || '') === cur.danceId; });
-          if (def && def.enabled === false) { danceLoops.delete(userId); return; }
-        }
-        const mapped = runtimeSwap.get(cur.origEmoteId) || cur.origEmoteId;
-        if (mapped !== cur.emoteId) { cur.emoteId = mapped; cur.period = emoteDurationMs(mapped); }
-        playEmote(mapped, userId);
-        cur.timer = setTimeout(tick, cur.period);
-      }
-      const rec = danceLoops.get(userId);
-      if (rec) rec.timer = setTimeout(tick, period);
+      const rec = {
+        userId: key, timer: null, emoteId: send0, origEmoteId: origId, seed: seed,
+        danceId: o.danceId || '', custom: !!o.custom, gen: gen, period: emoteDurationMs(send0),
+        ticks: 0, startedAt: Date.now(), lastSentAt: Date.now()
+      };
+      danceLoops.set(key, rec);
+      const rid = playEmote(send0, key);
+      armDanceTimer(rec, rid ? danceIntervalMs(send0) : 800);
     }
 
-    // لا يوجد طلب رسمي لإلغاء الإيموت: نوقف المؤقت فوراً ونلغي أي عمليات انتقال/رقصة مؤجلة دون أي Teleport
-    function stopDanceForUser(userId) {
-      stopDanceLoop(userId);
-      const q = pendingActionTimers.get(userId);
-      if (q) { q.forEach(function (t) { clearTimeout(t); }); pendingActionTimers.delete(userId); }
-      lastStopAt.set(String(userId), Date.now());
+    // إيقاف فوري: نلغي المؤقت والعمليات المؤجلة، ونُرسل EmoteRequest(emote_id='idle') للاعب
+    // فيتوقف أي ظهور للحركة الجارية في الحال بلا انتظار انتهاء مدتها ولا أي Teleport.
+    // opts.reset === false يُستخدم عند المغادرة/الانتقال حيث يكفي إلغاء المؤقت (الانتقال نفسه يوقف الحركة).
+    function stopDanceForUser(userId, opts) {
+      const key = String(userId);
+      const o = opts || {};
+      stopDanceLoop(key);
+      const q = pendingActionTimers.get(key) || pendingActionTimers.get(userId);
+      if (q) { q.forEach(function (t) { clearTimeout(t); }); pendingActionTimers.delete(key); pendingActionTimers.delete(userId); }
+      lastStopAt.set(key, Date.now());
+      if (o.reset !== false) {
+        try { resetEmoteNow(key); } catch (e) {}
+      }
       return true;
     }
 
@@ -1115,7 +1219,7 @@
     function directTeleport(userId, dest) {
       if (!userId || !dest) return null;
       const d = { x: validCoord(dest.x), y: validCoord(dest.y), z: validCoord(dest.z), facing: cleanFacing(dest.facing) };
-      stopDanceForUser(userId);
+      stopDanceForUser(userId, { reset: false }); // الانتقال نفسه يلغي الحركة الجارية — لا حاجة لإيموت idle هنا
       teleport(userId, d);
       positions.set(userId, d);
       return d;
@@ -1832,7 +1936,7 @@
       if (!data || !data.user || !data.user.id) return;
       const uid = data.user.id;
       const uname = data.user.username || userNames.get(uid) || '';
-      stopDanceForUser(uid);
+      stopDanceForUser(uid, { reset: false }); // اللاعب غادر الروم — نلغي الحلقة فقط
       positions.delete(uid);
       recentJoins.delete(uid);
       if (uid === botUserId) return;
@@ -1905,8 +2009,8 @@
       try {
         if (cmd.kind === 'stop') {
           if (isPanel) {
-            // توقف من اللوحة يوقف جميع حلقات الرقص النشطة فوراً — بلا أي Teleport ولا أي Emote
-            Array.from(danceLoops.keys()).forEach(function (uid) { stopDanceForUser(uid); });
+            // توقف من اللوحة يوقف جميع حلقات الرقص النشطة فوراً ويرسل idle لكل لاعب — بلا أي Teleport
+            Array.from(danceLoops.keys()).forEach(function (uid) { stopDanceForUser(uid, { reset: true }); });
           } else {
             stopDanceForUser(user.id);
             sendChatNow('⏹️ توقفت الرقصة ✅', user.id); // إشعار فوري بلا أي انتظار في الطابور
@@ -2050,52 +2154,55 @@
         case 'Error': {
           const errText = String(data.message || data.error || '');
           log('رسالة خطأ من Highrise:', (errText || JSON.stringify(data).slice(0, 200)) + (data.rid ? ' [rid=' + data.rid + ']' : ' [بدون rid — السيرفر يغلق الجلسة]'));
+          // نعرف بدقة أي إيموت رفضه السيرفر عبر rid الطلب (وإلا نرجع لآخر إيموت مرسل)
+          const sentInfo = data.rid ? (sentEmotesByRid.get(String(data.rid)) || null) : null;
+          if (sentInfo) sentEmotesByRid.delete(String(data.rid));
           if (/not free|owned by target/i.test(errText)) {
-            // رقصة مدفوعة/غير مملوكة للاعب: لا نوقف الحلقة ولا نعطّل الرقصة أبداً — نستبدلها بمجانية فوراً
-            let badId = data.emote_id || '';
-            let targetUser = null;
-            if (!badId) {
-              const now = Date.now();
-              let bestAt = 0;
-              lastEmotes.forEach(function (rec, uid) {
-                if (rec && now - rec.at < 12000 && rec.at >= bestAt) { bestAt = rec.at; badId = rec.emoteId; targetUser = uid; }
-              });
-            }
-            if (badId) {
-              // لا نغيّر الإعدادات المحفوظة: نبدّل الحركة وقت التشغيل فقط ونكمل نفس الحلقة دون توقف
-              const bad = dances.find(function (d) { return (d.emoteId === badId || d.id === badId); }) || null;
-              const origId = bad ? String(bad.emoteId || badId) : String(badId);
-              const replaceId = FREE_API.pickFreeReplacement((bad && bad.id) || origId, origId);
-              runtimeSwap.set(origId, replaceId);
-              let anyLoop = false;
-              danceLoops.forEach(function (l, uid) {
-                const lOrig = l.origEmoteId || l.emoteId;
-                if (lOrig === origId || l.emoteId === origId) {
+            if (sentInfo && sentInfo.reset) {
+              // رفض إيموت الإيقاف idle (نادر جداً) — لا نستبدله ولا نكسر أي شيء
+              log('⚠️ السيرفر لم يقبل إيموت الإيقاف idle');
+            } else {
+              // رقصة مدفوعة/غير مملوكة للاعب: لا نوقف الحلقة ولا نعطّل الرقصة أبداً — نستبدلها بمجانية فوراً
+              let badId = data.emote_id || (sentInfo && sentInfo.emoteId) || '';
+              let targetUser = (sentInfo && sentInfo.userId) || null;
+              if (!badId) {
+                const now = Date.now();
+                let bestAt = 0;
+                lastEmotes.forEach(function (rec, uid) {
+                  if (rec && now - rec.at < 12000 && rec.at >= bestAt) { bestAt = rec.at; badId = rec.emoteId; targetUser = uid; }
+                });
+              }
+              if (badId) {
+                badId = String(badId);
+                // لا نغيّر الإعدادات المحفوظة: نبدّل الحركة وقت التشغيل فقط ونكمل نفس الحلقة دون توقف
+                const bad = dances.find(function (d) { return (d.emoteId === badId || d.id === badId); }) || null;
+                const badEmote = String((bad && bad.emoteId) || badId);
+                const badKey = (bad && bad.id) ? String(bad.id) : badEmote;
+                const replaceId = String(FREE_API.pickFreeReplacement(badKey, badEmote) || 'idle-loop-sitfloor');
+                let anyLoop = false;
+                danceLoops.forEach(function (l, uid) {
+                  const curResolved = String(l.emoteId || resolveLoopEmote(l.origEmoteId));
+                  const usesBad = l.origEmoteId === badEmote || l.origEmoteId === badKey || curResolved === badEmote || curResolved === badId;
+                  if (!usesBad) return;
+                  // وجّه هذه الحلقة تحديداً إلى البديل الجديد: orig → replaceId مباشرة
+                  // (وإن كان المرفوض بديلاً سابقاً في سلسلة، نضيف رابطته أيضاً)
+                  runtimeSwap.set(l.origEmoteId, replaceId);
+                  runtimeSwap.set(badEmote, replaceId);
+                  runtimeSwap.set(badKey, replaceId);
                   l.emoteId = replaceId;
-                  l.origEmoteId = origId;
-                  l.seed = (bad && bad.id) || l.seed || origId;
                   l.period = emoteDurationMs(replaceId);
+                  l.lastSentAt = Date.now();
                   anyLoop = true;
                   playEmote(replaceId, uid); // نرسل البديل فوراً بدل الانتظار لنهاية الحلقة
-                  clearTimeout(l.timer);
-                  const gen = l.gen;
-                  l.timer = setTimeout(function tickSwap() {
-                    const cur2 = danceLoops.get(uid);
-                    if (!cur2 || cur2.gen !== gen) return;
-                    if (stopped) { danceLoops.delete(uid); return; }
-                    if (!ws || ws.readyState !== 1) { cur2.timer = setTimeout(tickSwap, 2000); return; }
-                    if (!cur2.custom && cur2.danceId) {
-                      const def2 = dances.find(function (d) { return (d.id || '') === cur2.danceId; });
-                      if (def2 && def2.enabled === false) { danceLoops.delete(uid); return; }
-                    }
-                    const mapped2 = runtimeSwap.get(cur2.origEmoteId) || cur2.origEmoteId;
-                    cur2.emoteId = mapped2;
-                    playEmote(mapped2, uid);
-                    cur2.timer = setTimeout(tickSwap, cur2.period);
-                  }, l.period);
+                  armDanceTimer(l, danceIntervalMs(replaceId));
+                });
+                if (!anyLoop) {
+                  // لا حلقة نشطة الآن (ربما انتهت أو توقفت): نتذكر الاستبدال فقط للطلبات القادمة
+                  runtimeSwap.set(badEmote, replaceId);
+                  runtimeSwap.set(badKey, replaceId);
                 }
-              });
-              log('⛔→✅ رقصة غير متاحة (' + badId + ') — استُبدلت وقت التشغيل بمجانية: ' + replaceId + (anyLoop ? ' واستمرت الحلقة' : ''));
+                log('⛔→✅ رقصة غير متاحة (' + badId + ') — استُبدلت وقت التشغيل بمجانية: ' + replaceId + (anyLoop ? ' واستمرت الحلقة' : ''));
+              }
             }
           }
           const isFatal = FATAL_MESSAGES.some(function (m) { return errText.indexOf(m) !== -1; });

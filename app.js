@@ -1785,21 +1785,29 @@
     if (av) av.classList.remove('dancing');
   }
   function simEmoteDurationMs(emoteId) {
+    let sec = Number((config.emoteDurations || {})[emoteId]) || 0;
+    if (!sec) {
+      const d = (config.dances || []).find(function (x) { return x && x.emoteId === emoteId && Number(x.duration) > 0; });
+      if (d) sec = Number(d.duration) || 0;
+    }
+    if (sec >= 0.5) return Math.max(700, Math.round(sec * 1000));
+    return 3200;
+  }
+  function simDanceIntervalMs(emoteId) {
+    // نفس منطق المحرك الحقيقي: إعادة إرسال EmoteRequest قبل نهاية الحركة بـ 250ms حتى لا تظهر فجوة توقف
     const custom = Number((config.settings || {}).danceRepeatMs);
     if (Number.isFinite(custom) && custom >= 1000) return Math.round(custom);
-    const sec = Number((config.emoteDurations || {})[emoteId]) || 0;
-    if (sec >= 0.8) return Math.max(1100, Math.round(sec * 1000) + 150);
-    return 3200;
+    return Math.max(500, simEmoteDurationMs(emoteId) - 250);
   }
   function simStartDance(emoteId) {
     simStopDance();
     const av = $('#simAvatar');
     if (av) av.classList.add('dancing');
     simDanceEmote = emoteId;
-    simDancePeriod = simEmoteDurationMs(emoteId);
+    simDancePeriod = simDanceIntervalMs(emoteId);
     const tick = function () {
       if (!simDanceTimer) return;
-      // في اللعبة الحقيقية: يرسل البوت EmoteRequest جديدة كل مدة الرقصة حتى «توقف» — بلا أي Teleport
+      // في اللعبة الحقيقية: يرسل البوت EmoteRequest جديدة بنفس الرقصة تلقائياً قبل انتهاء مدتها حتى «توقف» — بلا أي Teleport وبلا نهاية
       simDanceTimer = setTimeout(tick, simDancePeriod);
     };
     simDanceTimer = setTimeout(tick, simDancePeriod);
@@ -2112,8 +2120,10 @@
       appendSimMsg('النظام', 'لم يتطابق — الأمر لا يعمل إلا عند كتابته وحدها أو مع اسم اللاعب فقط ⚠️', true);
     } else if (cmd.kind === 'stop') {
       simStopDance();
+      // إيقاف فوري حقيقي: إرسال EmoteRequest(emote_id='idle') يجعل اللاعب يعود لوضع الوقوف في الحال بلا انتظار انتهاء مدة الرقصة
+      payloads.push({ _type: 'EmoteRequest', emote_id: 'idle', target_user_id: '<user_id>' });
       payloads.push({ _type: 'ChatRequest', message: '⏹️ توقفت الرقصة ✅', whisper_target_id: '<user_id>' });
-      appendSimMsg('النظام', '⏹ توقفت الرقصة فوراً وأُلغي مؤقت التكرار بلا تأخير — لا Teleport ولا Emote.', true);
+      appendSimMsg('النظام', '⏹ توقفت الرقصة فوراً: أُلغي مؤقت التكرار، وأُرسل EmoteRequest(emote_id=\'idle\') للاعب فأوقف الحركة الجارية في الحال بلا انتظار انتهاء مدتها — لا Teleport.', true);
       appendSimMsg(config.bot.name || 'البوت', '[همس] ⏹️ توقفت الرقصة ✅', true);
     } else if (cmd.kind === 'help') {
       const lines = ['📋 أوامر البوت — عرض للرتبة: ' + user];
