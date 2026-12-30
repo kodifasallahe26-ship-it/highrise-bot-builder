@@ -1178,9 +1178,68 @@
       return Math.max(DANCE_MIN_INTERVAL_MS, dur - danceLeadMs(emoteId, 0));
     }
 
+    // الإيموتات الحقيقية المؤكدة من كتالوج Highrise الرسمي (highrise.bot 2.8.1 — 371 إيموتاً).
+    // أي معرّف غير موجود هنا يرد عليه السيرفر بـ EmoteResponse لكنه لا يحرّك الشخصية إطلاقاً
+    // (فتظهر وضعية الوقوف بلا أي رسالة خطأ)، لذلك نستبدله تلقائياً برقصة حقيقية.
+    const REAL_EMOTE_IDS = (function () {
+      const set = Object.create(null);
+      const ids = [
+        'sit-idle-cute idle_zombie idle_layingdown2 idle_layingdown idle-sleep idle-sad idle-posh idle-loop-tapdance',
+        'idle-loop-sitfloor idle-loop-shy idle-loop-sad idle-loop-happy idle-loop-annoyed idle-loop-aerobics idle-lookup idle-hero',
+        'idle-floorsleeping2 idle-floorsleeping idle-enthusiastic idle-dance-swinging idle-dance-headbobbing idle-angry emote-yes emote-wings',
+        'emote-wave emote-tired emote-think emote-theatrical emote-tapdance emote-superrun emote-superpunch emote-sumo',
+        'emote-suckthumb emote-splitsdrop emote-snowball emote-snowangel emote-secrethandshake emote-sad emote-ropepull emote-roll',
+        'emote-rofl emote-robot emote-rainbow emote-proposing emote-peekaboo emote-peace emote-panic emote-no',
+        'emote-ninjarun emote-nightfever emote-monster_fail emote-model emote-lust emote-levelup emote-laughing2 emote-laughing',
+        'emote-kiss emote-kicking emote-jumpb emote-judochop emote-jetpack emote-hugyourself emote-hot emote-hero',
+        'emote-hello emote-headball emote-harlemshake emote-happy emote-handstand emote-greedy emote-graceful emote-gordonshuffle',
+        'emote-ghost-idle emote-gangnam emote-frollicking emote-fainting emote-fail2 emote-fail1 emote-exasperatedb emote-exasperated',
+        'emote-elbowbump emote-disco emote-disappear emote-deathdrop emote-death2 emote-death emote-dab emote-curtsy',
+        'emote-confused emote-cold emote-charging emote-bunnyhop emote-bow emote-boo emote-baseball emote-apart',
+        'emoji-thumbsup emoji-there emoji-sneeze emoji-smirking emoji-sick emoji-scared emoji-punch emoji-pray',
+        'emoji-poop emoji-naughty emoji-mind-blown emoji-lying emoji-halo emoji-hadoken emoji-give-up emoji-gagging',
+        'emoji-flex emoji-dizzy emoji-cursing emoji-crying emoji-clapping emoji-celebrate emoji-arrogance emoji-angry',
+        'dance-voguehands dance-tiktok8 dance-tiktok2 dance-spiritual dance-smoothwalk dance-singleladies dance-shoppingcart dance-russian',
+        'dance-robotic dance-pennywise dance-orangejustice dance-metal dance-martial-artist dance-macarena dance-handsup dance-floss',
+        'dance-duckwalk dance-breakdance dance-blackpink dance-aerobics emote-hyped dance-jinglebell idle-nervous idle-toilet',
+        'emote-attention emote-astronaut dance-zombie emoji-ghost emote-hearteyes emote-swordfight emote-timejump emote-snake',
+        'emote-heartfingers emote-heartshape emote-hug emoji-eyeroll emote-embarrassed emote-float emote-telekinesis dance-sexy',
+        'emote-puppet idle-fighter dance-pinguin dance-creepypuppet emote-sleigh emote-maniac emote-energyball idle_singing',
+        'emote-frog emote-superpose emote-cute dance-tiktok9 dance-weird dance-tiktok10 emote-pose7 emote-pose8',
+        'idle-dance-casual emote-pose1 emote-pose3 emote-pose5 emote-cutey emote-punkguitar emote-zombierun emote-fashionista',
+        'emote-gravity dance-icecream dance-wrong idle-uwu idle-dance-tiktok4 emote-shy2 dance-anime dance-kawai',
+        'idle-wild emote-iceskating emote-pose6 emote-celebrationstep emote-creepycute emote-frustrated emote-pose10 sit-open',
+        'emote-stargazer emote-slap emote-boxer emote-headblowup idle-dance-tiktok7 emote-shrink emote-pose9 emote-teleporting',
+        'dance-touch idle-guitar emote-gift dance-employee emote-offdutyangels-comehere emote-offdutyangels-backoff emote-sugarbite-pose1 emote-sugarbite-pose2',
+        'emote-sugarbite-pose3 emote-rainstruck-success emote-rainstruck-fail emote-pose-goth1 emote-pose-goth2 emote-pose-goth3 emote-idle-daydreaming dance-ballet',
+        'emote-bloomify-pose2 emote-bloomify-pose1 emote-bloomify-pose3 emote-pose-stand1 emote-punkandlaces-pose1 dance-cheerleader emote-coolguy idle-crouched',
+        'emote-cutesalute dance-tiktok15 dance-tiktok16 dance-anime3 emote-threadexchange-posing dance-tiktok13 emote-armcannon emote-cartwheel',
+        'emote-dinner emote-dramatic emote-electrified emote-fading emote-fireworks emote-flirt emote-gooey emote-hopscotch',
+        'emote-juggling emote-kissing-passionate emote-opera emote-outfit2 emote-pose11 emote-pose13 emote-sheephop emote-shocked',
+        'emote-surf emote-twitched emote-fail3 idle-floating emote-looping fishing-cast fishing-idle dance-fruity',
+        'dance-hiphop dance-hipshake idle-headless idle-phone idle_tough emote-jewelrise-vibing fishing-pull-small emote-launch',
+        'mining-mine mining-fail mining-success emote-howl emote-pose-sit emote-pose2 emote-pose4 profile-breakscreen',
+        'dance-true-heart emote-punkandlaces-pose2 emote-receive-disappointed emote-pose-stand2 emoji-shush dance-shuffle emote-threadexchange-floating sit-chair',
+        'sit-idle-springSun emote-outfit3 emote-kissing emote-punkandlaces-pose3 dance-tiktok1 dance-tiktok14 dance-tiktok3 dance-tiktok5',
+        'dance-tiktok6 emote-trampoline emote-yoga-treePose dance-twerk emote-thought dance-wait emote-yoga-warrior2 emote-yoga-warrior3',
+        'dance-wild dance-tiktok11 idle-space sit-relaxed emote-salute run-vertical walk-vertical fishing-pull',
+        'emote-spiderman emote-threadexchange-star sit-idle-phone-text idle-phone-camera emote-phone idle-phone-talking idle-laying-phone-texting idle-cold',
+        'emote-swing-celebrate emote-thief dance-tiktok7 emote-wavey dance-kid emote-receive-happy emote-pose12 dance-freshprince',
+        'dance-mine dance-popularvibe dance-swagbounce dance-woah dance-tiktok12 emote-celebrate emote-guitar emote-handwalk',
+        'emote-kawaiigogo emote-kissing-bound emote-knocking-screen emote-oops emote-collab-celebrate-right emote-repose emote-rifle emote-rifle-throw',
+        'emote-runhop emote-shy emote-stargaze emote-swing-celebrate-idle emote-swing-net emote-swing-net-2 emote-swing-net-3 emote-swing-sneak-Idle',
+        'hcc-jetpack idle-howl idle-laying-phone-talking idle-loop-tired dance-running-man sit-cute sit-ground-crossed sit-ground-relaxed',
+        'sit-idle-sleep dance-tiktok4 emote-holding-hot-cocoa emote-mittens emote-outfit emote-yogaSurprise sit-idle-laidBack dance-griddy',
+        'emote-sixseven emote-sixseve-noimg emote-scuba-dance',
+      ].join(" ").split(/\s+/);
+      ids.forEach(function (id) { if (id) set[id] = true; });
+      return set;
+    })();
+
     // يتبع سلسلة الاستبدال (orig -> free1 -> free2 ...) مع حماية من الدوران اللانهائي
     function resolveLoopEmote(origId) {
-      let id = String(origId || '');
+      const orig = String(origId || '');
+      let id = orig;
       const seen = Object.create(null);
       for (let i = 0; i < 8; i++) {
         if (!id || seen[id]) break;
@@ -1188,6 +1247,14 @@
         const next = runtimeSwap.get(id);
         if (!next || String(next) === id) break;
         id = String(next);
+      }
+      if (id && REAL_EMOTE_IDS && !REAL_EMOTE_IDS[id]) {
+        let repl = '';
+        try { repl = String(FREE_API.pickFreeReplacement(orig || id, id) || ''); } catch (e) {}
+        if (!repl || repl === id || !REAL_EMOTE_IDS[repl]) repl = 'emote-yes';
+        runtimeSwap.set(id, repl);
+        log('⚠️ رقصة غير معروفة في Highrise (' + id + ') — استُبدلت تلقائياً برقصة حقيقية: ' + repl);
+        id = repl;
       }
       return id;
     }
