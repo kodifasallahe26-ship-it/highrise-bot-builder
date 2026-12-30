@@ -1883,9 +1883,9 @@
       const picked = await resolveTargetFromCmd(caller, cmdObj, arg);
       const argClean = picked.argUsed || cleanUsernameQuery(arg);
       let target = picked.target;
-      // بدون اسم: يفكّ التثبيت عن المتصل نفسه إن كان مثبّتاً
-      if (!argClean && !target && !caller._panel) {
-        const self = unfreezeUser(caller.id);
+      // بدون اسم: يفكّ التثبيت عن المتصل نفسه إن كان مثبّتاً (وللوحة يظهر الإرشاد)
+      if (!argClean && !target) {
+        const self = caller._panel ? { wasAny: false } : unfreezeUser(caller.id);
         if (self.wasAny) {
           reply('🔓 تم فكّ التثبيت عنك — أصبحت قادراً على الحركة ✅', caller, false, 'unfreeze');
           log('🔓 فك عن ' + (caller.username || caller.id));
