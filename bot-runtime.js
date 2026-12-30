@@ -1193,6 +1193,7 @@
     function stopDanceForUser(userId, opts) {
       const key = String(userId);
       const o = opts || {};
+      const hadLoop = danceLoops.has(key);
       stopDanceLoop(key);
       const q = pendingActionTimers.get(key) || pendingActionTimers.get(userId);
       if (q) { q.forEach(function (t) { clearTimeout(t); }); pendingActionTimers.delete(key); pendingActionTimers.delete(userId); }
@@ -1200,8 +1201,10 @@
       if (o.reset !== false) {
         try { resetEmoteNow(key); } catch (e) {}
       }
-      lastLoopStatusAt = Date.now();
-      try { notifyStatus(); } catch (e) {}
+      if (hadLoop || o.reset !== false) {
+        lastLoopStatusAt = Date.now();
+        try { notifyStatus(); } catch (e) {}
+      }
       return true;
     }
 
