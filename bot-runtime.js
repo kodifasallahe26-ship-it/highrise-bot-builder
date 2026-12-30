@@ -90,10 +90,17 @@
 
     function notifyStatus() {
       if (typeof config.onStatus === 'function') {
+        let activeLoops = 0, loopTicks = 0;
+        try {
+          activeLoops = danceLoops.size;
+          danceLoops.forEach(function (l) { loopTicks += (l && l.ticks) || 0; });
+        } catch (e) {}
         config.onStatus({
           connected: !!(ws && ws.readyState === 1),
           botUserId: botUserId,
-          roomId: roomId
+          roomId: roomId,
+          activeLoops: activeLoops,
+          loopTicks: loopTicks
         });
       }
     }
@@ -1024,6 +1031,7 @@
     const DANCE_LEAD_MS = 250;
     const DANCE_MIN_INTERVAL_MS = 500;
     const DANCE_RESET_EMOTE = 'idle';
+    let lastLoopStatusAt = 0;
 
     function rememberSentEmote(rid, emoteId, userId, isReset) {
       if (!rid) return;
@@ -1144,6 +1152,12 @@
         playEmote(mapped, cur.userId);
         // الجدولة التالية تُحسب من لحظة الإرسال الحالية (بلا تراكم تأخير الشبكة)
         armDanceTimer(cur, danceIntervalMs(mapped));
+        // تحديث حالة اللوحة (عدد الحلقات النشطة وعدد الجولات) بوتيرة مخففة جداً لرؤية التكرار الحي
+        const nowTick = Date.now();
+        if (nowTick - lastLoopStatusAt > 1500) {
+          lastLoopStatusAt = nowTick;
+          try { notifyStatus(); } catch (e) {}
+        }
       } catch (e) {
         // أي خطأ غير متوقع لا يوقف التكرار أبداً
         log('⚠️ خطأ أثناء تكرار الرقصة — إعادة المحاولة تلقائياً:', e && e.message ? e.message : e);
@@ -1169,6 +1183,8 @@
       danceLoops.set(key, rec);
       const rid = playEmote(send0, key);
       armDanceTimer(rec, rid ? danceIntervalMs(send0) : 800);
+      lastLoopStatusAt = Date.now();
+      try { notifyStatus(); } catch (e) {}
     }
 
     // إيقاف فوري: نلغي المؤقت والعمليات المؤجلة، ونُرسل EmoteRequest(emote_id='idle') للاعب
@@ -1184,6 +1200,8 @@
       if (o.reset !== false) {
         try { resetEmoteNow(key); } catch (e) {}
       }
+      lastLoopStatusAt = Date.now();
+      try { notifyStatus(); } catch (e) {}
       return true;
     }
 
@@ -2392,6 +2410,10 @@
           activeDances: dances.filter(function (d) { return d.enabled !== false; }).length,
           destinations: destinations.length,
           activeLoops: danceLoops.size,
+          loopTicks: (function () { let n = 0; danceLoops.forEach(function (l) { n += (l && l.ticks) || 0; }); return n; })(),
+          loops: Array.from(danceLoops.values()).map(function (l) {
+            return { emoteId: l.emoteId, origEmoteId: l.origEmoteId, ticks: l.ticks || 0, periodMs: danceIntervalMs(l.emoteId), ageMs: Date.now() - (l.startedAt || Date.now()) };
+          }),
           positions: positions.size,
           savedSpots: savedSpots.size
         };
