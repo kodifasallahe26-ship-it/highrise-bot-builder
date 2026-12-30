@@ -1217,7 +1217,7 @@ const server = http.createServer(async function (req, res) {
   const p = url.pathname;
 
   // فحص صحة عام (بدون تسجيل دخول) — يستخدمه المنبّه الخارجي لإبقاء الخدمة المجانية مستيقظة
-  if ((p === '/health' || p === '/ping' || p === '/api/health') && req.method === 'GET') {
+  if ((p === '/health' || p === '/ping' || p === '/api/health') && (req.method === 'GET' || req.method === 'HEAD')) {
     json(res, 200, {
       ok: true,
       running: !!running,
@@ -1230,7 +1230,7 @@ const server = http.createServer(async function (req, res) {
   }
 
   // صفحة الدخول
-  if (p === '/login' && req.method === 'GET') {
+  if (p === '/login' && (req.method === 'GET' || req.method === 'HEAD')) {
     if (getSessionUser(req)) { res.writeHead(302, { Location: '/' }); res.end(); return; }
     serveFile(res, path.join(DIR, 'login.html')); return;
   }
