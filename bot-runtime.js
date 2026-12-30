@@ -2363,8 +2363,16 @@
       setTimeout(applyOnJoin, 120);
       setTimeout(applyOnJoin, 650);
       if (settings.welcomeOnJoin === false) return;
-      sendGreeting('welcome', data.user, { whisper: false });
+      // تأخير الترحيب قليلاً بعد حدث الدخول: عميل اللاعب الداخل يحتاج لحظة ليجهّز الشات،
+      // وإرسال الترحيب فوراً يجعل الباقين يرونه بينما اللاعب الداخل نفسه لا يراه.
+      const rawDelay = Number(settings.welcomeDelayMs);
+      const delay = Number.isFinite(rawDelay) && rawDelay >= 0 ? Math.max(300, Math.min(5000, rawDelay)) : 1800;
       log('👋 ترحيب باللاعب:', data.user.username || uid, '(' + memberRole(data.user) + ')');
+      setTimeout(function () {
+        if (recentJoins.get(uid) !== now) return; // غادر قبل موعد الترحيب
+        if (jailedUsers.has(uid) || frozenUsers.has(uid)) { /* يبقى الترحيب */ }
+        sendGreeting('welcome', data.user, { whisper: false });
+      }, delay);
     }
     function handleUserLeft(data) {
       if (!data || !data.user || !data.user.id) return;

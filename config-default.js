@@ -78,6 +78,7 @@ window.DEFAULT_CONFIG = {
     "jailSpot": { "x": 800, "y": 0, "z": 800, "facing": "FrontRight" },
     "stopWords": "توقف، stop، 0، وقف، ايقاف، إيقاف، كفو، خلاص، اوقف، اوقف الرقصة، فقوت، halt، cancel",
     "welcomeWhisper": false,
+    "welcomeDelayMs": 1800,
     "farewellOnLeave": true,
     "danceListWords": "قائمة الرقصات، قائمه الرقصات، قائمة رقصات، الرقصات، رقصات، dance list، dances",
     "_danceLayoutV3": true,
