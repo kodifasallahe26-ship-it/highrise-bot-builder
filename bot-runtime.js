@@ -1085,15 +1085,16 @@
     }
 
     // ===== الرقصات المكررة بلا نهاية + إيقاف فوري حقيقي =====
-    // Highrise يتجاهل طلب EmoteRequest إذا وصل قبل انتهاء نفس الرقصة الجارية (الطلب الاستباقي
-    // يُرفض بصمت فيظهر وقوف طويل حتى الجولة التالية). لذلك نُعيد الإرسال بعد انتهاء مدة الحركة
-    // فعلياً بهامش صغير جداً (مثل SDK الرسمي: "repeats an emote after its duration ends").
-    const DANCE_TAIL_MS = 60;        // هامش صغير جداً بعد نهاية الحركة لضمان قبول الطلب الجديد فوراً
-    const DANCE_CONFIRM_WAIT_MS = 650; // انتظار حدث EmoteEvent لتأكيد بدء الحركة فعلياً (إن كان مدعوماً)
+    // Highrise يبدأ الحركة عند معالجة السيرفر لطلب EmoteRequest ويرسل EmoteResponse بنفس rid.
+    // (الخطأ السابق: كنا نجدول التجديد من لحظة الإرسال لا من لحظة رد السيرفر، فيصل الطلب التالي
+    //  قبل نهاية الحركة بزمن الذهاب والعودة ~0.2s فيُعاد تشغيل الرقصة من أولها وتظهر وضعية الوقوف).
+    // الحل: نحسب لحظة بدء الحركة الحقيقية من توقيت الإرسال ورد السيرفر، ونرسل التجديد ليوصل
+    // السيرفر في اللحظة التي تنتهي فيها الحركة تماماً (+ هامش أمان صغير جداً 20ms).
+    const DANCE_ACK_TIMEOUT_MS = 1500; // إن لم يصل EmoteResponse نعيد المحاولة
+    const DANCE_TAIL_MS = 20;          // هامش أمان بعد نهاية الحركة يمنع الوصول المبكر (الذي يقطع الرقصة)
     const DANCE_MIN_INTERVAL_MS = 500;
     const DANCE_RESET_EMOTE = 'idle';
     let lastLoopStatusAt = 0;
-    let botEmoteEventsSupported = null; // null=غير معروف، true=تصل أحداث بدء الحركة، false=نعتمد على المدة فقط
 
     function rememberSentEmote(rid, emoteId, userId, isReset) {
       if (!rid) return;
@@ -1153,9 +1154,7 @@
       return 3200;
     }
 
-    // الفاصل بين كل إرسال والذي يليه: المدة الكاملة للحركة + هامش صغير بعد انتهائها.
-    // إرسال الطلب قبل نهاية الحركة يجعل Highrise يتجاهله فتتوقف الرقصة لثوانٍ (وضعية الوقوف).
-    // إن حدّد المالك settings.danceRepeatMs (>=1000ms) يُحترم كما هو.
+    // الفاصل المرجعي لعرض الحالة في التشخيص: المدة الكاملة + هامش صغير.
     function danceIntervalMs(emoteId) {
       const custom = Number(settings.danceRepeatMs);
       if (Number.isFinite(custom) && custom >= 1000) return Math.round(custom);
@@ -1188,7 +1187,8 @@
       const cur = danceLoops.get(rec.userId);
       if (!cur || cur.gen !== rec.gen) return;
       if (cur.timer) { clearTimeout(cur.timer); cur.timer = null; }
-      cur.timer = setTimeout(function () { danceTick(rec.userId, rec.gen); }, Math.max(80, Math.round(delay || 0)));
+      const snapshot = { userId: rec.userId, gen: rec.gen };
+      cur.timer = setTimeout(function () { sendDanceAttempt(snapshot); }, Math.max(40, Math.round(delay || 0)));
     }
 
     function hasCustomDanceRepeat() {
@@ -1196,111 +1196,65 @@
       return Number.isFinite(custom) && custom >= 1000 ? Math.round(custom) : 0;
     }
 
-    // جدولة الإرسال التالي بعد إرسال EmoteRequest:
-    // إن وصل حدث EmoteEvent (بدء الحركة فعلياً من السيرفر) نُعيد الجدولة من لحظة البدء + المدة الكاملة.
-    // إن لم يصل بعد DANCE_CONFIRM_WAIT_MS نعيد الإرسال (السيرفر تجاهل الطلب السابق) بدل انتظار مدة كاملة.
-    function armAfterSend(rec, rid) {
-      if (!rec) return;
-      const cur = danceLoops.get(rec.userId);
-      if (!cur || cur.gen !== rec.gen) return;
-      if (!rid) { cur.expectingStart = false; armDanceTimer(cur, 800); return; }
-      const customRepeat = hasCustomDanceRepeat();
-      if (customRepeat) { cur.expectingStart = false; armDanceTimer(cur, customRepeat); return; }
-      if (botEmoteEventsSupported === false) {
-        cur.expectingStart = false;
-        armDanceTimer(cur, danceIntervalMs(cur.emoteId));
-        return;
-      }
-      cur.expectingStart = true;
-      cur.awaitStartedAt = Date.now();
-      armDanceTimer(cur, DANCE_CONFIRM_WAIT_MS);
-    }
-
-    function handleEmoteEvent(data) {
-      if (!data || !data.user || !botUserId) return;
-      const eid = String(data.emote_id || '');
-      if (!eid) return;
-      const performerId = data.user.id ? String(data.user.id) : '';
-      const receiverId = data.receiver && data.receiver.id ? String(data.receiver.id) : '';
-      const botKey = String(botUserId);
-      // الحدث يخص البوت إذا كان هو المؤدي (user) أو المستقبل (receiver) — نتجاهل رقصات اللاعبين العاديين
-      let targetKey = '';
-      if (performerId === botKey && receiverId) targetKey = receiverId;
-      else if (receiverId === botKey && performerId) targetKey = performerId;
-      else if (performerId === botKey) targetKey = botKey;
-      if (!targetKey) return;
-      let l = null;
-      const cand = danceLoops.get(targetKey);
-      if (cand && String(cand.emoteId) === eid) l = cand;
-      if (!l) {
-        // احتياط: بعض الأحداث قد لا تحمل receiver — نطابق الحلقة الوحيدة المعلّقة على نفس الإيموت
-        let found = null, count = 0;
-        danceLoops.forEach(function (v) { if (v && v.expectingStart && String(v.emoteId) === eid) { found = v; count++; } });
-        if (count === 1) l = found;
-      }
-      if (!l) return;
-      // تأكيد بدء الحركة فعلياً: ابدأ العد من الآن حتى لا يتوقف الإرسال التالي قبل انتهائها
-      if (botEmoteEventsSupported !== true) log('✅ تأكيد بدء الحركة من Highrise — التكرار صار من لحظة البدء الفعلية');
-      botEmoteEventsSupported = true;
-      l.expectingStart = false;
-      l.startedAt = Date.now();
-      l.confirmedAt = Date.now();
-      l.period = emoteDurationMs(l.emoteId);
-      armDanceTimer(l, danceIntervalMs(l.emoteId));
-      const nowTick = Date.now();
-      if (nowTick - lastLoopStatusAt > 1500) {
-        lastLoopStatusAt = nowTick;
-        try { notifyStatus(); } catch (e) {}
-      }
-    }
-
-    function danceTick(userId, gen) {
-      const key = String(userId);
-      const cur = danceLoops.get(key);
-      if (!cur || cur.gen !== gen) return;
-      if (stopped) {
-        if (cur.timer) { clearTimeout(cur.timer); cur.timer = null; }
-        danceLoops.delete(key);
-        return;
-      }
-      // انقطاع مؤقت: نُبقي الحلقة حية ونعيد المحاولة بسرعة إلى أن يعود الاتصال
-      if (!ws || ws.readyState !== 1) { armDanceTimer(cur, 800); return; }
+    // إرسال طلب الرقصة الآن. ننتظر EmoteResponse (وإن لم يصل خلال DANCE_ACK_TIMEOUT_MS نعيد الإرسال).
+    function sendDanceAttempt(cur) {
+      if (!cur) return;
+      const key = String(cur.userId);
+      const live = danceLoops.get(key);
+      if (!live || live.gen !== cur.gen) return;
+      if (stopped) { if (live.timer) { clearTimeout(live.timer); live.timer = null; } danceLoops.delete(key); return; }
+      if (!ws || ws.readyState !== 1) { armDanceTimer(live, 600); return; }
       try {
-        if (shouldStopDisabledDance(cur)) {
-          if (cur.timer) { clearTimeout(cur.timer); cur.timer = null; }
-          danceLoops.delete(key);
-          return;
-        }
-        // انتهت مهلة التأكيد ولم يصل EmoteEvent: Highrise لا يرسل هذا الحدث لرقصات البوت،
-        // فلا نعيد الإرسال الآن (سيرفضه السيرفر لأن الحركة ما زالت جارية ويسبب وقوفاً طويلاً)،
-        // بل نكمل الجدولة الزمنية العادية: الإرسال التالي بعد انتهاء مدة الحركة الحالية بهامش صغير جداً.
-        if (cur.expectingStart && botEmoteEventsSupported !== true) {
-          if (botEmoteEventsSupported === null) {
-            botEmoteEventsSupported = false;
-            log('ℹ️ تكرار الرقص يعتمد على المدة الزمنية (أحداث EmoteEvent غير متاحة) — بلا فجوات');
-          }
-          cur.expectingStart = false;
-          const remain = (cur.lastSentAt || Date.now()) + danceIntervalMs(cur.emoteId) - Date.now();
-          armDanceTimer(cur, remain);
-          return;
-        }
-        const mapped = resolveLoopEmote(cur.origEmoteId);
-        cur.emoteId = mapped;
-        cur.period = emoteDurationMs(mapped);
-        cur.ticks = (cur.ticks || 0) + 1;
-        cur.lastSentAt = Date.now();
-        const rid = playEmote(mapped, cur.userId);
-        armAfterSend(cur, rid);
-        // تحديث حالة اللوحة (عدد الحلقات النشطة وعدد الجولات) بوتيرة مخففة جداً لرؤية التكرار الحي
-        const nowTick = Date.now();
-        if (nowTick - lastLoopStatusAt > 1500) {
-          lastLoopStatusAt = nowTick;
-          try { notifyStatus(); } catch (e) {}
-        }
+        if (shouldStopDisabledDance(live)) { stopDanceLoop(key); return; }
+        const mapped = resolveLoopEmote(live.origEmoteId);
+        live.emoteId = mapped;
+        live.period = emoteDurationMs(mapped);
+        live.ticks = (live.ticks || 0) + 1;
+        live.lastSentAt = Date.now();
+        const rid = playEmote(mapped, key);
+        if (!rid) { armDanceTimer(live, 600); return; }
+        live.pendingRids = new Set([String(rid)]);
+        live.waitingAck = true;
+        armDanceTimer(live, DANCE_ACK_TIMEOUT_MS); // مؤقت أمان فقط حتى يصل EmoteResponse
       } catch (e) {
-        // أي خطأ غير متوقع لا يوقف التكرار أبداً
         log('⚠️ خطأ أثناء تكرار الرقصة — إعادة المحاولة تلقائياً:', e && e.message ? e.message : e);
-        armDanceTimer(cur, 1000);
+        armDanceTimer(live, 600);
+      }
+    }
+
+    // EmoteResponse = السيرفر استلم الطلب وبدأ الحركة فعلياً في لحظة قريبة من (وقت الإرسال + نصف زمن الذهاب والعودة).
+    // جدولة الطلب التالي: يصل السيرفر في لحظة (بداية الحركة + مدتها + هامش صغير) فلا يسبق نهايتها
+    // ولا تتأخر عنها إلا بأجزاء من الثانية = بلا وضعية وقوف بين الجولات.
+    function handleEmoteAck(data) {
+      const rid = data && data.rid ? String(data.rid) : '';
+      if (!rid) return;
+      const entry = sentEmotesByRid.get(rid);
+      if (!entry || entry.reset) return;
+      sentEmotesByRid.delete(rid);
+      const key = String(entry.userId);
+      const cur = danceLoops.get(key);
+      if (!cur || !cur.pendingRids || !cur.pendingRids.has(rid)) return;
+      const now = Date.now();
+      const sentAt = entry.at || now;
+      const rtt = Math.max(0, now - sentAt);
+      const halfRtt = rtt / 2;
+      const startAt = sentAt + halfRtt; // تقدير لحظة بدء الحركة على السيرفر
+      cur.lastStartAt = startAt;
+      cur.waitingAck = false;
+      cur.pendingRids.clear();
+      const custom = hasCustomDanceRepeat();
+      if (custom) {
+        // إعداد يدوي من المالك: نرسل كل danceRepeatMs من لحظة الإرسال
+        armDanceTimer(cur, Math.max(20, (sentAt + custom) - now));
+      } else {
+        const dur = emoteDurationMs(cur.emoteId);
+        const desiredStartAt = startAt + dur + DANCE_TAIL_MS; // متى نريد أن يبدأ السيرفر الجولة التالية
+        const desiredSendAt = desiredStartAt - halfRtt;       // وقت الإرسال كي يصل في اللحظة المطلوبة
+        armDanceTimer(cur, Math.max(20, desiredSendAt - now));
+      }
+      if (Date.now() - lastLoopStatusAt > 1500) {
+        lastLoopStatusAt = Date.now();
+        try { notifyStatus(); } catch (e) {}
       }
     }
 
@@ -1320,8 +1274,7 @@
         ticks: 0, startedAt: Date.now(), lastSentAt: Date.now()
       };
       danceLoops.set(key, rec);
-      const rid = playEmote(send0, key);
-      armAfterSend(rec, rid);
+      sendDanceAttempt(rec);
       lastLoopStatusAt = Date.now();
       try { notifyStatus(); } catch (e) {}
     }
@@ -2700,8 +2653,8 @@
         case 'UserLeftEvent':
           handleUserLeft(data);
           break;
-        case 'EmoteEvent':
-          handleEmoteEvent(data);
+        case 'EmoteResponse':
+          handleEmoteAck(data);
           break;
         case 'Error': {
           const errText = String(data.message || data.error || '');
@@ -2743,10 +2696,10 @@
                   runtimeSwap.set(badKey, replaceId);
                   l.emoteId = replaceId;
                   l.period = emoteDurationMs(replaceId);
+                  l.pendingRids = new Set();
                   l.lastSentAt = Date.now();
                   anyLoop = true;
-                  const swapRid = playEmote(replaceId, uid); // نرسل البديل فوراً بدل الانتظار لنهاية الحلقة
-                  armAfterSend(l, swapRid);
+                  sendDanceAttempt(l); // نرسل البديل فوراً بدل الانتظار لنهاية الحلقة
                 });
                 if (!anyLoop) {
                   // لا حلقة نشطة الآن (ربما انتهت أو توقفت): نتذكر الاستبدال فقط للطلبات القادمة
