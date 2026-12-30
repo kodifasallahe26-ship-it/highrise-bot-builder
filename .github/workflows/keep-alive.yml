@@ -16,7 +16,7 @@ jobs:
       - name: Ping Highrise Bot Builder
         run: |
           for i in 1 2 3; do
-            code=$(curl -sS -L --max-time 35 -o /dev/null -w "%{http_code}" "https://highrise-bot-builder.onrender.com/login" || echo "000")
+            code=$(curl -sS -L --max-time 35 -o /dev/null -w "%{http_code}" "https://highrise-bot-builder.onrender.com/health" || echo "000")
             echo "Attempt $i -> HTTP $code"
             if [ "$code" = "200" ]; then break; fi
             sleep 10
